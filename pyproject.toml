@@ -9,6 +9,8 @@ dependencies = [
     "psycopg[binary]>=3.2",
     "click>=8.1",
     "opentelemetry-api>=1.45.2",
+    "google-api-python-client>=2.202.0",
+    "google-auth>=2.63.1",
 ]
 
 [project.optional-dependencies]

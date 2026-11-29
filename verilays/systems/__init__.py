@@ -10,7 +10,7 @@ A system file has:
 
 Add it to SYSTEMS below.
 """
-from verilays.systems import postgres
+from verilays.systems import google_calendar, postgres
 
 # The row's `system` column → that system's verify_from_saved.
-SYSTEMS = {"postgres": postgres.verify_from_saved}
+SYSTEMS = {"postgres": postgres.verify_from_saved, "google_calendar": google_calendar.verify_from_saved}

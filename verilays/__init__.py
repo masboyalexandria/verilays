@@ -8,6 +8,7 @@ from collections.abc import Callable
 
 from verilays import store
 from verilays.checks import by_column, check_with_finder
+from verilays.systems.google_calendar import GoogleCalendarCheck
 from verilays.systems.postgres import PostgresCheck
 from opentelemetry import trace
 
@@ -40,7 +41,7 @@ def _record(type, system, arguments, result, deadline, status="pending", error=N
         return
     if arguments is None:  # _arguments already warned why
         return
-    if check is not None:
+    if check is not None and saved_fields is None:
         [lookup] = check["lookup_field"].values()
         saved_fields = (lookup, tuple(check["fields_to_compare"].values()))
     if saved_fields is not None:
@@ -187,6 +188,33 @@ def _postgres(tool_name: str | None = None, *, table: str, db: str | None = None
     return _require_arguments(record, tool_name, check.fields_to_compare.values(), from_state)
 
 
+def _google_calendar(tool_name: str | None = None, *, calendar: str | None = None, lookup_field: str | None = None,
+                     fields_to_compare: list[str] | dict, deadline: str = "1m", from_state: bool = False) -> Callable:
+    """The worker reads the calendar's id from VERILAYS_GOOGLE_CALENDAR and checks the event in it.
+
+    calendar: only when the agent books into more than one calendar; calendar="support" reads
+    VERILAYS_GOOGLE_CALENDAR_SUPPORT instead.
+    lookup_field: "event_id" when the tool returns (or takes) the event's id under that name.
+    Without it, the event is found by its start time and attendee email.
+    fields_to_compare: ["start", "attendee_email"] when the arguments share the event fields' names,
+    {"start": "start_time"} (event field: argument) when they don't.
+    The fields: start, end, title, attendee_email, attendee_name.
+    """
+    # Fail open: a mistake here must not break the tool, only leave it unchecked.
+    try:
+        parse_duration(deadline)
+        check = GoogleCalendarCheck(calendar=calendar, lookup_field=lookup_field, fields_to_compare=fields_to_compare)
+    except (TypeError, ValueError) as e:
+        error = e  # `e` is cleared when the except block ends
+        return lambda fn: _leave_unchecked(fn, tool_name, error)
+
+    compared_arguments = tuple(check.fields_to_compare.values())
+    record = _action(tool_name, system="google_calendar", check=dataclasses.asdict(check), deadline=deadline,
+                     from_state=from_state, saved_fields=(check.lookup_field, compared_arguments))
+
+    return _require_arguments(record, tool_name, compared_arguments, from_state)
+
+
 def _require_arguments(record, tool_name, compared_arguments, from_state=False):
     def decorate(fn):
         if not from_state:
@@ -242,6 +270,7 @@ class _Action:
     """Record actions with a built-in Postgres check or an app-provided finder or verifier."""
     __call__ = staticmethod(_action)
     postgres = staticmethod(_postgres)
+    google_calendar = staticmethod(_google_calendar)
     custom = staticmethod(_custom)
 
 
@@ -256,6 +285,7 @@ class _LangGraph:
     """
     __call__ = staticmethod(functools.partial(_action, from_state=True))
     postgres = staticmethod(functools.partial(_postgres, from_state=True))
+    google_calendar = staticmethod(functools.partial(_google_calendar, from_state=True))
 
 
 langgraph = _LangGraph()
