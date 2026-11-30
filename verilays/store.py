@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS verilays_actions (
     attempts int NOT NULL DEFAULT 0,
     next_check_at timestamptz,
     deadline_at timestamptz NOT NULL,
+    notified boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now()
 )

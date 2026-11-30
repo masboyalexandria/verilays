@@ -7,6 +7,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 import verilays
+from verilays import webhook
 from verilays.checks import CheckResult, ConfigError, DatabaseDown
 from verilays.platforms import PLATFORMS
 from verilays.systems import SYSTEMS
@@ -70,6 +71,7 @@ def run_once(now=None):
     A verified before deadline_at is checked again; if it no longer checks out, someone else
     changed it after the agent's write, so it becomes ambiguous (final), never a failure.
     A check that raises keeps the row's status until deadline_at, then expired.
+    With VERILAYS_WEBHOOK_URL set, every final failure is then sent there once (see _notify).
     """
     # A row that stays pending must not come back in this pass, so each batch starts after the last one.
     after = (datetime.datetime.min.replace(tzinfo=datetime.timezone.utc), uuid.UUID(int=0))
@@ -98,9 +100,12 @@ def run_once(now=None):
                     for row in rows:
                         _check_row(conn, row, now, connections, platforms)
                 if len(rows) < BATCH_SIZE:
-                    return
+                    break
                 last = rows[-1]
                 after = (last["created_at"], last["action_id"])
+            webhook_url = os.environ.get(webhook.ENV)
+            if webhook_url:
+                _notify(conn, now, webhook_url)
     finally:
         for checked_db in connections.values():
             if checked_db is not None:
@@ -171,6 +176,44 @@ def _check_row(conn, row, now, connections, platforms=()):
     if status != row["status"] and status in SCORED_STATUSES and row["run_id"]:
         for platform in platforms:
             _send_verdict(platform, row, status, evidence)
+
+
+def _notify(conn, now, url):
+    """Send every final failure not sent yet to the webhook, and mark it notified.
+
+    missing, ambiguous and expired are final when set. A mismatch is final once its deadline
+    passes, because before that a later check can still make it verified.
+    Stops at the first failed send: the rest stay unnotified and are tried next pass,
+    so a down webhook costs one timeout per pass, not one per failure.
+    """
+    while True:
+        with conn.transaction():
+            rows = conn.execute(
+                "SELECT * FROM verilays_actions"
+                " WHERE NOT notified"
+                " AND (status IN ('missing', 'ambiguous', 'expired') OR (status = 'mismatch' AND deadline_at <= %s))"
+                " ORDER BY created_at, action_id LIMIT %s FOR UPDATE SKIP LOCKED",
+                (now, BATCH_SIZE),
+            ).fetchall()
+            for row in rows:
+                if not _send_to_webhook(url, row):
+                    return
+                conn.execute("UPDATE verilays_actions SET notified = true WHERE action_id = %s",
+                             (row["action_id"],))
+        if len(rows) < BATCH_SIZE:
+            return
+
+
+def _send_to_webhook(url, row):
+    # A webhook being down must not stop the worker; the row is sent again next pass.
+    try:
+        webhook.send(url, row)
+    except Exception as e:
+        log.warning("action %s → %s not sent to the webhook, retrying next pass: %r",
+                    row["action_id"], row["status"], e)
+        return False
+    log.info("action %s → %s sent to the webhook", row["action_id"], row["status"])
+    return True
 
 
 def _next_status(old_status, checked_status, past_deadline):

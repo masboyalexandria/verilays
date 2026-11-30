@@ -131,6 +131,18 @@ Each verdict then shows up in Langfuse as a `verilays` score on the tool call, w
 
 On a `mismatch`, that line includes the real values from your database (`start_time: expected 10:00, got 11:00:00`), so they're sent to Langfuse too.
 
+### Alerts to a webhook
+
+Give the worker a URL, and it POSTs each failure there as JSON:
+
+```
+export VERILAYS_WEBHOOK_URL=https://your-app.example.com/verilays-alerts
+```
+
+It sends `missing`, `mismatch`, `ambiguous` and `expired`, once each, only when the status is final. A `mismatch` is sent when its deadline passes, since a later check could still make it `verified`. So with a 1 hour deadline, a mismatch alert arrives up to 1 hour after the tool ran.
+
+The body's `text` explains what happened in plain sentences, so a Slack incoming webhook shows it as the message. The other fields are for code: `action_id`, `tool_name`, `status`, `evidence`, `error`, the saved `params` and `result`, and `run_id` and `span_id` (`null` when the tool ran outside a trace). If the webhook is down, the worker logs a warning and tries again on its next pass. An alert can arrive twice, so use `action_id` to skip one you've already seen.
+
 ### Running it on your servers
 
 In production you run two things: a Postgres for the action store, and the worker container. Copy [`.env.example`](.env.example) to `.env` and fill it in:
@@ -184,7 +196,7 @@ With a custom `verify=` check, the worker needs your code: build your own image 
 
 If Verilays can't record a call, your tool still runs and returns as normal. It never breaks your agent.
 
-Everything runs in your infrastructure: the action store is your Postgres, and the worker is your container (`Dockerfile`, configured with env vars only). Nothing is sent to us. If you turn on Langfuse, verdicts go to your own Langfuse project.
+Everything runs in your infrastructure: the action store is your Postgres, and the worker is your container (`Dockerfile`, configured with env vars only). Nothing is sent to us. If you turn on Langfuse or a webhook, verdicts go to your own Langfuse project or URL.
 
 ## Statuses
 
