@@ -101,6 +101,7 @@ One table, `verilays_actions`, created by `verilays.init()` with `CREATE TABLE I
 | `attempts` | int |
 | `next_check_at` | timestamptz null |
 | `deadline_at` | timestamptz |
+| `notified` | bool — a final failure was sent to `VERILAYS_WEBHOOK_URL` |
 | `created_at`, `updated_at` | timestamptz |
 
 Workers claim due rows with `FOR UPDATE SKIP LOCKED`, so several can run safely; one is the normal setup.
