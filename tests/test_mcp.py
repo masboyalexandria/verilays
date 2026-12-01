@@ -1,4 +1,5 @@
 import sys
+from datetime import datetime, timedelta, timezone
 
 import psycopg
 import pytest
@@ -71,6 +72,63 @@ def test_newest_first_capped_at_50_with_truncated_set(db):
     rooms = [action["params"]["room"] for action in result["actions"]]
     assert rooms == list(range(50, 0, -1))
     assert result["truncated"] is True
+
+
+def test_status_replaces_the_needs_attention_default(db):
+    seed(db, "create_booking", "verified", seconds_ago=PAST_DEADLINE)
+    seed(db, "create_booking", "missing")
+
+    assert statuses(list_actions(DSN, status=["verified"])) == ["verified"]
+
+
+def test_tool_keeps_only_that_tools_actions(db):
+    seed(db, "create_booking", "missing")
+    seed(db, "cancel_booking", "missing")
+
+    [action] = list_actions(DSN, tool="cancel_booking")["actions"]
+
+    assert action["tool"] == "cancel_booking"
+
+
+@pytest.mark.parametrize("since", ["1h", (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()])
+def test_since_takes_a_duration_or_an_iso_timestamp(db, since):
+    seed(db, "create_booking", "missing", params={"room": 1}, seconds_ago=2 * 3600)
+    seed(db, "create_booking", "missing", params={"room": 2})
+
+    [action] = list_actions(DSN, since=since)["actions"]
+
+    assert action["params"] == {"room": 2}
+
+
+def test_since_that_is_neither_format_is_refused(db):
+    with pytest.raises(ValueError):
+        list_actions(DSN, since="yesterday")
+
+
+def test_include_pending_returns_a_mismatch_before_its_deadline_as_not_final(db):
+    seed(db, "create_booking", "mismatch", evidence={"diff": {}})  # before its deadline
+
+    [action] = list_actions(DSN, include_pending=True)["actions"]
+
+    assert action["status"] == "mismatch"
+    assert action["final"] is False
+
+
+@pytest.mark.parametrize("rows, truncated", [(3, False), (4, True)])
+def test_truncated_only_when_more_rows_matched_than_limit(db, rows, truncated):
+    for room in range(rows):
+        seed(db, "create_booking", "missing", params={"room": room})
+
+    result = list_actions(DSN, limit=3)
+
+    assert len(result["actions"]) == 3
+    assert result["truncated"] is truncated
+
+
+@pytest.mark.parametrize("limit", [0, -1])
+def test_limit_below_one_is_refused(db, limit):
+    with pytest.raises(ValueError):
+        list_actions(DSN, limit=limit)
 
 
 def test_the_store_connection_refuses_writes(db):
