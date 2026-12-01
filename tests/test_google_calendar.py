@@ -46,7 +46,9 @@ class FakeCalendar:
 
     def list(self, calendarId, **query):
         self.queried_calendars.append(calendarId)
-        self.response = {"items": list(self.events_by_id.values())}
+        # Like Google, deleted events are listed only with showDeleted.
+        items = [e for e in self.events_by_id.values() if query.get("showDeleted") or e.get("status") != "cancelled"]
+        self.response = {"items": items}
         return self
 
     def execute(self):
@@ -55,9 +57,9 @@ class FakeCalendar:
         return self.response
 
 
-def check(calendar, lookup_field=None, fields_to_compare=("start", "attendee_email")):
+def check(calendar, lookup_field=None, fields_to_compare=("start", "attendee_email"), **options):
     return google_calendar.calendar_event_matches(calendar, CALENDAR_ID, lookup_field,
-                                                  google_calendar.by_column(list(fields_to_compare)))
+                                                  google_calendar.by_column(list(fields_to_compare)), **options)
 
 
 def by_id(*events, **compare):
@@ -179,3 +181,69 @@ def test_no_calendar_id_set_is_a_config_error(monkeypatch):
     saved = {"calendar": None, "lookup_field": "event_id", "fields_to_compare": {"start": "start"}}
     with pytest.raises(ConfigError):
         google_calendar.verify_from_saved(saved, {})
+
+
+PAST_DEADLINE = datetime.datetime(2100, 1, 1, tzinfo=datetime.timezone.utc)
+DANA_AT_SEVEN = {"start": "2026-12-01 07:00:00+00:00", "attendee_email": "dana@example.com"}
+CANCELLED = {**EVENT, "status": "cancelled"}
+
+
+# --- exists=False: a cancel tool ---
+
+@pytest.mark.parametrize("events", [[], [CANCELLED]], ids=["gone", "cancelled"])
+def test_exists_false_is_verified_once_no_live_event_matches(events):
+    assert check(FakeCalendar(events), exists=False)(DANA_AT_SEVEN, None, None).status == "verified"
+    assert check(FakeCalendar(events), "event_id", (), exists=False)({}, {"event_id": "evt1"}, None).status == "verified"
+
+
+def test_exists_false_with_a_live_event_says_it_still_exists():
+    for res in (check(FakeCalendar([EVENT]), exists=False)(DANA_AT_SEVEN, None, None),
+                check(FakeCalendar([EVENT]), "event_id", (), exists=False)({}, {"event_id": "evt1"}, None)):
+        assert (res.status, res.evidence["still_exists"]) == ("not_found", True)
+
+
+def test_exists_false_with_two_live_matches_still_says_it_exists():
+    twin = {**EVENT, "id": "evt2"}
+    res = check(FakeCalendar([EVENT, twin]), exists=False)(DANA_AT_SEVEN, None, None)
+    assert (res.status, res.evidence["still_exists"]) == ("not_found", True)
+
+
+def test_an_event_still_there_at_the_deadline_makes_the_cancel_a_mismatch(db, monkeypatch):
+    monkeypatch.setattr(google_calendar, "_service", lambda: FakeCalendar([EVENT]))
+    monkeypatch.setenv("VERILAYS_GOOGLE_CALENDAR", CALENDAR_ID)
+
+    @verilays.action.google_calendar(lookup_field="event_id", exists=False)
+    def cancel_meeting(event_id):
+        return {"ok": True}
+
+    cancel_meeting("evt1")
+    run_once()
+    assert db.execute("SELECT status FROM verilays_actions").fetchone()["status"] == "pending"
+    run_once(now=PAST_DEADLINE)
+
+    row = db.execute("SELECT status, evidence, params FROM verilays_actions").fetchone()
+    assert (row["status"], row["evidence"]["still_exists"], row["params"]) == ("mismatch", True, {"event_id": "evt1"})
+
+
+def test_a_cancel_is_verified_once_the_event_is_cancelled(db, monkeypatch):
+    monkeypatch.setattr(google_calendar, "_service", lambda: FakeCalendar([CANCELLED]))
+    monkeypatch.setenv("VERILAYS_GOOGLE_CALENDAR", CALENDAR_ID)
+
+    @verilays.action.google_calendar(fields_to_compare=["start", "attendee_email"], exists=False)
+    def cancel_meeting(start, attendee_email):
+        return {"ok": True}
+
+    cancel_meeting(SEVEN_UTC, "dana@example.com")
+    run_once()
+
+    assert db.execute("SELECT status FROM verilays_actions").fetchone()["status"] == "verified"
+
+
+@pytest.mark.parametrize("bad", [{"exists": "no"}, {"exists": False}], ids=["not a bool", "nothing to look it up by"])
+def test_a_bad_exists_setting_still_runs_the_tool_unchecked(db, bad):
+    @verilays.action.google_calendar(**bad)
+    def cancel_meeting(event_id):
+        return {"ok": True}
+
+    assert cancel_meeting("evt1") == {"ok": True}
+    assert db.execute("SELECT count(*) AS n FROM verilays_actions").fetchone()["n"] == 0

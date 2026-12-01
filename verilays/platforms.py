@@ -39,7 +39,7 @@ def describe(status, evidence):
                 got = values.get("got")
                 lines.append(f"{field}: expected {expected}, got {got}")
         elif name == "still_exists":
-            lines.append("The row still exists, but the tool should have deleted it")
+            lines.append("The record still exists, but the tool should have deleted it")
         elif name == "changed_after_verify":
             pass  # the ambiguous sentence already says it
         elif name == "rows" and value == ">1":

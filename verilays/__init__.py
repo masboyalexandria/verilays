@@ -189,7 +189,8 @@ def _postgres(tool_name: str | None = None, *, table: str, db: str | None = None
 
 
 def _google_calendar(tool_name: str | None = None, *, calendar: str | None = None, lookup_field: str | None = None,
-                     fields_to_compare: list[str] | dict, deadline: str = "1m", from_state: bool = False) -> Callable:
+                     fields_to_compare: list[str] | dict | None = None, deadline: str = "1m", exists: bool = True,
+                     from_state: bool = False) -> Callable:
     """The worker reads the calendar's id from VERILAYS_GOOGLE_CALENDAR and checks the event in it.
 
     calendar: only when the agent books into more than one calendar; calendar="support" reads
@@ -199,11 +200,16 @@ def _google_calendar(tool_name: str | None = None, *, calendar: str | None = Non
     fields_to_compare: ["start", "attendee_email"] when the arguments share the event fields' names,
     {"start": "start_time"} (event field: argument) when they don't.
     The fields: start, end, title, attendee_email, attendee_name.
+    exists=False: for a cancel tool, verified once the event is gone or cancelled. It still needs
+    lookup_field, or fields_to_compare with start and attendee_email, to know which event.
     """
+    if fields_to_compare is None:
+        fields_to_compare = []
     # Fail open: a mistake here must not break the tool, only leave it unchecked.
     try:
         parse_duration(deadline)
-        check = GoogleCalendarCheck(calendar=calendar, lookup_field=lookup_field, fields_to_compare=fields_to_compare)
+        check = GoogleCalendarCheck(calendar=calendar, lookup_field=lookup_field, fields_to_compare=fields_to_compare,
+                                    exists=exists)
     except (TypeError, ValueError) as e:
         error = e  # `e` is cleared when the except block ends
         return lambda fn: _leave_unchecked(fn, tool_name, error)

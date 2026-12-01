@@ -27,6 +27,7 @@ class GoogleCalendarCheck:
     calendar: str | None = None
     lookup_field: str | None = None
     fields_to_compare: list | dict
+    exists: bool = True
 
     def __post_init__(self):
         # Type hints only warn in the editor; this makes a wrong type fail when the tool's file loads.
@@ -142,13 +143,15 @@ def _find_events(service, calendar_id, start, attendee_email):
     return matches
 
 
-def calendar_event_matches(service, calendar_id, lookup_field, fields_to_compare):
+def calendar_event_matches(service, calendar_id, lookup_field, fields_to_compare, exists=True):
     """Check that exactly one event in the calendar matches and has the `fields_to_compare` values.
 
     lookup_field: "event_id" reads the event with id result["event_id"] (or params["event_id"]).
     Without it, the event is the one at the `start` argument's time with the `attendee_email` argument
     as an attendee; a booking at the wrong time is then not_found, not mismatch.
     fields_to_compare: {event field: argument}, the fields in EVENT_FIELDS.
+    exists=False: for a cancel tool. Verified once no live event is found; while one is still there
+    the action stays pending until the deadline, then the worker marks it mismatch.
     """
     def check(params, result, row):
         if lookup_field is not None:
@@ -162,6 +165,8 @@ def calendar_event_matches(service, calendar_id, lookup_field, fields_to_compare
             key = {"start": start, "attendee_email": attendee_email}
             events = _find_events(service, calendar_id, start, attendee_email)
 
+        if not exists:
+            return CheckResult.not_found(key=key, still_exists=True) if events else CheckResult.verified(key=key)
         if not events:
             return CheckResult.not_found(key=key)
         if len(events) > 1:
@@ -198,4 +203,4 @@ def verify_from_saved(saved_check, connections):
         raise ConfigError(f"{env} is not set; set it to the id of the calendar to check")
     calendar_id = os.environ[env]
 
-    return calendar_event_matches(_service(), calendar_id, check.lookup_field, check.fields_to_compare)
+    return calendar_event_matches(_service(), calendar_id, check.lookup_field, check.fields_to_compare, check.exists)
