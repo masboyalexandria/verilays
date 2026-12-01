@@ -37,9 +37,10 @@ SUMMARY_DESCRIPTION = (
     " {\"count\": 2, \"oldest\": \"2d 7h ago\"}, \"mismatch\": {\"count\": 5, \"oldest\": \"40m ago\","
     " \"by_field\": {\"room\": {\"count\": 5, \"example_action_id\": \"...\"}}}}, \"verified\": 40,"
     " \"still_checking\": {\"pending\": 1, \"mismatch\": 1}, \"systems\": [\"postgres\"]}}. systems is"
-    " where the tool's actions were checked (postgres, google_calendar, or a custom check's system name); when several tools on"
-    " the same system fail the same way, say the check on that system is the likely cause. Every action is counted once, in one of"
-    " three places. needs_attention: final verdicts that went wrong, by status; each count equals what"
+    " where the tool's actions were checked (postgres, google_calendar, or a custom check's system"
+    " name); when several tools on the same system fail the same way, say the check on that system is"
+    " the likely cause. Every action is counted once, in one of three places. needs_attention: final"
+    " verdicts that went wrong, by status; each count equals what"
     " list_actions returns with that status and tool and the same since. verified: final verdicts that"
     " checked out. still_checking: actions whose verdict can still change, by status (pending, check_error,"
     " and mismatch or verified before their deadline); a mismatch here may still turn verified, so it isn't"
@@ -52,7 +53,11 @@ SUMMARY_DESCRIPTION = (
     " all clear. since keeps only newer actions: a duration like \"10m\" or \"1h\", or an ISO timestamp"
     " such as \"2026-12-01T09:00:00Z\". An action older than since isn't counted at all, so to see how long"
     " something has been stuck, call without since. A duplicate that was verified is counted under"
-    " verified; list_actions with no filters shows duplicates."
+    " verified; list_actions with no filters shows duplicates. With since, each tool also has"
+    " previous_window: the needs_attention counts of the window just before, as long as this one (for"
+    " \"1h\", the hour before that). Compare the two: 5 mismatches against 0 before means something just"
+    " broke; 5 against 5 is how it usually is. A tool whose problems are all in previous_window has"
+    " recovered."
 )
 
 
@@ -109,22 +114,23 @@ def list_actions(dsn, status=None, tool=None, run_id=None, since=None, include_p
 
 def summary(dsn, since=None):
     """{tool: {"needs_attention": {status: {"count", "oldest", "by_field"?}}, "verified": n,
-    "still_checking": {status: n}, "systems": [...]}}, each action counted once. by_field is there
-    only for diffs."""
-    conditions = ["TRUE"]
-    values = []
-    if since is not None:
-        conditions.append("a.created_at >= %s")
-        values.append(_since_time(since))
-    where = " AND ".join(conditions)
+    "still_checking": {status: n}, "systems": [...], "previous_window"?: {status: n}}}, each action
+    counted once. by_field is there only for diffs; previous_window only with since."""
+    if since is None:
+        where, current, values = "TRUE", "TRUE", {}
+    else:
+        # The previous window is as long as this one and ends where it starts.
+        where = "a.created_at >= %(start)s - (now() - %(start)s)"
+        current = "a.created_at >= %(start)s"
+        values = {"start": _since_time(since)}
 
     with connect_read_only(dsn) as conn:
         rows = conn.execute(
-            f"SELECT a.action_type AS tool, a.status, {FINAL} AS final, count(*) AS n,"
+            f"SELECT a.action_type AS tool, a.status, {FINAL} AS final, {current} AS current, count(*) AS n,"
             " now() - min(a.created_at) AS age, array_agg(DISTINCT a.system) AS systems"
             " FROM verilays_actions a"
             f" WHERE {where}"
-            " GROUP BY a.action_type, a.status, final"
+            " GROUP BY a.action_type, a.status, final, current"
             " ORDER BY a.action_type, a.status",
             values,
         ).fetchall()
@@ -133,7 +139,8 @@ def summary(dsn, since=None):
             "SELECT a.action_type AS tool, a.status, f.field, count(*) AS n,"
             " (array_agg(a.action_id ORDER BY a.created_at DESC))[1] AS example"
             " FROM verilays_actions a, jsonb_object_keys(a.evidence->'diff') AS f(field)"
-            f" WHERE {where} AND {FINAL} AND jsonb_typeof(a.evidence->'diff') = 'object'"
+            f" WHERE {where} AND {current} AND {FINAL} AND a.status <> 'verified'"
+            " AND jsonb_typeof(a.evidence->'diff') = 'object'"
             " GROUP BY a.action_type, a.status, f.field"
             " ORDER BY a.action_type, a.status, f.field",
             values,
@@ -143,8 +150,13 @@ def summary(dsn, since=None):
     for row in rows:
         tool = tools.setdefault(row["tool"],
                                 {"needs_attention": {}, "verified": 0, "still_checking": {}, "systems": []})
+        if since is not None:
+            tool.setdefault("previous_window", {})
         tool["systems"] = sorted(set(tool["systems"]) | set(row["systems"]))
-        if not row["final"]:
+        if not row["current"]:
+            if row["final"] and row["status"] != "verified":
+                tool["previous_window"][row["status"]] = row["n"]
+        elif not row["final"]:
             tool["still_checking"][row["status"]] = row["n"]
         elif row["status"] == "verified":
             tool["verified"] = row["n"]

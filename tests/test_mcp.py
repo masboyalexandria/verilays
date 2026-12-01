@@ -216,6 +216,7 @@ def test_summary_groups_a_status_by_the_fields_that_differed(db):
     seed(db, "create_booking", "mismatch", seconds_ago=PAST_DEADLINE, evidence={"diff": "not an object"})
     seed(db, "create_booking", "mismatch", evidence={"diff": room})  # before its deadline: not counted
     seed(db, "create_booking", "missing")
+    seed(db, "create_booking", "verified", seconds_ago=PAST_DEADLINE, evidence={"diff": room})
 
     needs_attention = summary(DSN)["create_booking"]["needs_attention"]
 
@@ -237,6 +238,30 @@ def test_summary_says_which_systems_checked_each_tool(db):
 
     assert tools["create_booking"]["systems"] == ["custom", "postgres"]
     assert tools["send_email"]["systems"] == ["postgres"]
+
+
+def test_summary_since_compares_with_the_window_before(db):
+    seed(db, "create_booking", "mismatch", seconds_ago=30 * 60, evidence={"diff": {}})  # this hour
+    seed(db, "create_booking", "mismatch", seconds_ago=90 * 60, evidence={"diff": {}})  # the hour before
+    seed(db, "create_booking", "missing", seconds_ago=90 * 60)
+    seed(db, "create_booking", "verified", seconds_ago=90 * 60)
+    seed(db, "create_booking", "missing", seconds_ago=3 * 3600)  # older than both: left out
+    seed(db, "send_email", "missing", seconds_ago=90 * 60)  # recovered: nothing this hour
+
+    tools = summary(DSN, since="1h")
+
+    assert tools["create_booking"]["needs_attention"]["mismatch"]["count"] == 1
+    assert "missing" not in tools["create_booking"]["needs_attention"]
+    assert tools["create_booking"]["verified"] == 0
+    assert tools["create_booking"]["previous_window"] == {"mismatch": 1, "missing": 1}
+    assert tools["send_email"]["needs_attention"] == {}
+    assert tools["send_email"]["previous_window"] == {"missing": 1}
+
+
+def test_summary_without_since_has_no_previous_window(db):
+    seed(db, "create_booking", "missing")
+
+    assert "previous_window" not in summary(DSN)["create_booking"]
 
 
 def test_summary_of_an_empty_store_is_empty(db):
