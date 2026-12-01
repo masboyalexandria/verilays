@@ -8,7 +8,7 @@ from click.testing import CliRunner
 from tests.conftest import DSN
 from tests.test_report import report, seed
 from verilays.cli import main
-from verilays.mcp import connect_read_only, list_actions
+from verilays.mcp import connect_read_only, list_actions, summary
 
 PAST_DEADLINE = 120  # seed's deadline is a minute after the action
 
@@ -147,6 +147,38 @@ def test_truncated_only_when_more_rows_matched_than_limit(db, rows, truncated):
 def test_limit_below_one_is_refused(db, limit):
     with pytest.raises(ValueError):
         list_actions(DSN, limit=limit)
+
+
+@pytest.mark.parametrize("include_pending", [False, True])
+def test_summary_counts_equal_what_list_actions_returns(db, include_pending):
+    seed(db, "create_booking", "verified", seconds_ago=PAST_DEADLINE)
+    seed(db, "create_booking", "verified", seconds_ago=PAST_DEADLINE)
+    seed(db, "create_booking", "mismatch", seconds_ago=PAST_DEADLINE, evidence={"diff": {}})
+    seed(db, "create_booking", "mismatch", evidence={"diff": {}})  # before its deadline
+    seed(db, "create_booking", "pending")
+    seed(db, "send_email", "missing")
+
+    counts = summary(DSN, include_pending=include_pending)
+
+    for tool, by_status in counts.items():
+        for status, count in by_status.items():
+            listed = list_actions(DSN, status=[status], tool=tool, include_pending=include_pending)
+            assert count == len(listed["actions"])
+    expected_mismatches = 2 if include_pending else 1
+    assert counts["create_booking"]["mismatch"] == expected_mismatches
+    assert ("pending" in counts["create_booking"]) is include_pending
+    assert counts["send_email"] == {"missing": 1}
+
+
+def test_summary_since_leaves_an_older_action_out(db):
+    seed(db, "create_booking", "missing", seconds_ago=2 * 3600)
+    seed(db, "create_booking", "missing")
+
+    assert summary(DSN, since="1h") == {"create_booking": {"missing": 1}}
+
+
+def test_summary_of_an_empty_store_is_empty(db):
+    assert summary(DSN) == {}
 
 
 def test_the_store_connection_refuses_writes(db):
