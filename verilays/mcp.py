@@ -38,7 +38,11 @@ SUMMARY_DESCRIPTION = (
     " \"not_final\": 2}}. Use it to see at a glance whether anything is broken, then list_actions for the"
     " rows behind a count. It counts every matching action, pending ones included, so it has no limit."
     " Each count equals what list_actions returns with that status and tool, the same since, and"
-    " include_pending true. oldest_created_at is when the oldest of them was recorded: an old one has been"
+    " include_pending true. A status whose actions have a diff (mismatch, ambiguous) also has by_field:"
+    " for each field that differed, how many actions got it wrong and the newest one's example_action_id."
+    " One field behind many failures is one problem; read the example with list_actions instead of all"
+    " of them. An action with two wrong fields counts under both, so by_field can add up to more than"
+    " count. oldest_created_at is when the oldest of them was recorded: an old one has been"
     " stuck a while, a recent one is a new problem. not_final is how many of the tool's actions can still"
     " change: pending ones, and mismatch or verified before their deadline. A mismatch counted in"
     " not_final may still turn verified, so don't report it as broken yet. since keeps only newer"
@@ -101,8 +105,8 @@ def list_actions(dsn, status=None, tool=None, run_id=None, since=None, include_p
 
 
 def summary(dsn, since=None):
-    """{tool: {status: {"count", "oldest_created_at"}, "not_final": count}} over every action,
-    pending ones included."""
+    """{tool: {status: {"count", "oldest_created_at", "by_field"?}, "not_final": count}} over every
+    action, pending ones included. by_field is there only for a status with diffs."""
     conditions = ["TRUE"]
     values = []
     if since is not None:
@@ -120,12 +124,25 @@ def summary(dsn, since=None):
             " ORDER BY a.action_type, a.status",
             values,
         ).fetchall()
+        # A diff that isn't an object (a custom verify= can return anything) has no field names.
+        field_rows = conn.execute(
+            "SELECT a.action_type AS tool, a.status, f.field, count(*) AS n,"
+            " (array_agg(a.action_id ORDER BY a.created_at DESC))[1] AS example"
+            " FROM verilays_actions a, jsonb_object_keys(a.evidence->'diff') AS f(field)"
+            f" WHERE {where} AND jsonb_typeof(a.evidence->'diff') = 'object'"
+            " GROUP BY a.action_type, a.status, f.field"
+            " ORDER BY a.action_type, a.status, f.field",
+            values,
+        ).fetchall()
 
     counts = {}
     for row in rows:
         by_status = counts.setdefault(row["tool"], {"not_final": 0})
         by_status[row["status"]] = {"count": row["n"], "oldest_created_at": row["oldest"].isoformat()}
         by_status["not_final"] += row["not_final"]
+    for row in field_rows:
+        by_field = counts[row["tool"]][row["status"]].setdefault("by_field", {})
+        by_field[row["field"]] = {"count": row["n"], "example_action_id": str(row["example"])}
     return counts
 
 

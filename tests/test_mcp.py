@@ -202,6 +202,26 @@ def test_summary_gives_each_status_its_oldest_created_at(db):
     assert counts["mismatch"]["oldest_created_at"] == created[str(spike)]
 
 
+def test_summary_groups_a_status_by_the_fields_that_differed(db):
+    room = {"room": {"expected": 101, "got": 102}}
+    date = {"date": {"expected": "2026-12-01", "got": "2026-12-02"}}
+    for _ in range(3):
+        seed(db, "create_booking", "mismatch", seconds_ago=PAST_DEADLINE + 10, evidence={"diff": room})
+    newest = seed(db, "create_booking", "mismatch", seconds_ago=PAST_DEADLINE,
+                  evidence={"diff": {**room, **date}})
+    seed(db, "create_booking", "missing")
+    seed(db, "create_booking", "mismatch", seconds_ago=PAST_DEADLINE, evidence={"diff": "not an object"})
+
+    counts = summary(DSN)["create_booking"]
+
+    assert counts["mismatch"]["count"] == 5
+    assert counts["mismatch"]["by_field"] == {
+        "room": {"count": 4, "example_action_id": str(newest)},
+        "date": {"count": 1, "example_action_id": str(newest)},
+    }
+    assert "by_field" not in counts["missing"]
+
+
 def test_summary_of_an_empty_store_is_empty(db):
     assert summary(DSN) == {}
 
