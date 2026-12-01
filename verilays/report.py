@@ -28,7 +28,7 @@ def report(dsn):
     lines = _count_table(counts)
     if attention:
         lines += ["", "Needs attention"]
-        lines += [_attention_line(row) for row in attention]
+        lines += [attention_line(row) for row in attention]
     return "\n".join(lines)
 
 
@@ -47,7 +47,7 @@ def _count_table(counts):
     return lines
 
 
-def _attention_line(row):
+def attention_line(row):
     status = row["status"]
     evidence = row["evidence"] or {}
     reasons = []
