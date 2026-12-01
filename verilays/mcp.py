@@ -33,16 +33,19 @@ LIST_ACTIONS_DESCRIPTION = (
 )
 
 SUMMARY_DESCRIPTION = (
-    "How many actions each tool has in each status, e.g. {\"create_booking\": {\"verified\": 3,"
-    " \"mismatch\": 1, \"pending\": 1, \"not_final\": 2}}. Use it to see at a glance whether anything is"
-    " broken, then list_actions for the rows behind a count. It counts every matching action, pending"
-    " ones included, so it has no limit. Each count equals what list_actions returns with that status"
-    " and tool, the same since, and include_pending true. not_final is how many of the tool's actions can"
-    " still change: pending ones, and mismatch or verified before their deadline. A mismatch counted in"
+    "How many actions each tool has in each status, e.g. {\"create_booking\": {\"mismatch\": {\"count\":"
+    " 5, \"oldest_created_at\": \"...\"}, \"pending\": {\"count\": 1, \"oldest_created_at\": \"...\"},"
+    " \"not_final\": 2}}. Use it to see at a glance whether anything is broken, then list_actions for the"
+    " rows behind a count. It counts every matching action, pending ones included, so it has no limit."
+    " Each count equals what list_actions returns with that status and tool, the same since, and"
+    " include_pending true. oldest_created_at is when the oldest of them was recorded: an old one has been"
+    " stuck a while, a recent one is a new problem. not_final is how many of the tool's actions can still"
+    " change: pending ones, and mismatch or verified before their deadline. A mismatch counted in"
     " not_final may still turn verified, so don't report it as broken yet. since keeps only newer"
     " actions: a duration like \"10m\" or \"1h\", or an ISO timestamp such as \"2026-12-01T09:00:00Z\"."
-    " A duplicate that was verified is counted under verified; list_actions with no filters shows"
-    " duplicates."
+    " An action older than since isn't counted at all, so to see how long something has been stuck, call"
+    " without since. A duplicate that was verified is counted under verified; list_actions with no"
+    " filters shows duplicates."
 )
 
 
@@ -98,7 +101,8 @@ def list_actions(dsn, status=None, tool=None, run_id=None, since=None, include_p
 
 
 def summary(dsn, since=None):
-    """{tool: {status: count, "not_final": count}} over every action, pending ones included."""
+    """{tool: {status: {"count", "oldest_created_at"}, "not_final": count}} over every action,
+    pending ones included."""
     conditions = ["TRUE"]
     values = []
     if since is not None:
@@ -108,7 +112,7 @@ def summary(dsn, since=None):
 
     with connect_read_only(dsn) as conn:
         rows = conn.execute(
-            "SELECT a.action_type AS tool, a.status, count(*) AS n,"
+            "SELECT a.action_type AS tool, a.status, count(*) AS n, min(a.created_at) AS oldest,"
             f" count(*) FILTER (WHERE NOT {FINAL}) AS not_final"
             " FROM verilays_actions a"
             f" WHERE {where}"
@@ -120,7 +124,7 @@ def summary(dsn, since=None):
     counts = {}
     for row in rows:
         by_status = counts.setdefault(row["tool"], {"not_final": 0})
-        by_status[row["status"]] = row["n"]
+        by_status[row["status"]] = {"count": row["n"], "oldest_created_at": row["oldest"].isoformat()}
         by_status["not_final"] += row["not_final"]
     return counts
 

@@ -160,27 +160,46 @@ def test_summary_counts_equal_what_list_actions_returns_with_pending(db):
     counts = summary(DSN)
 
     for tool, by_status in counts.items():
-        for status, count in by_status.items():
+        for status, group in by_status.items():
             if status == "not_final":
                 continue
             listed = list_actions(DSN, status=[status], tool=tool, include_pending=True)
-            assert count == len(listed["actions"])
-    assert counts["create_booking"] == {"verified": 2, "mismatch": 2, "pending": 1, "not_final": 2}
-    assert counts["send_email"] == {"missing": 1, "not_final": 0}
+            assert group["count"] == len(listed["actions"])
+    assert counts["create_booking"]["mismatch"]["count"] == 2
+    assert counts["create_booking"]["pending"]["count"] == 1
+    assert counts["create_booking"]["not_final"] == 2
+    assert counts["send_email"]["missing"]["count"] == 1
+    assert counts["send_email"]["not_final"] == 0
 
 
 def test_summary_of_only_pending_actions_is_not_empty(db):
     seed(db, "create_booking", "pending")
     seed(db, "create_booking", "verified")  # before its deadline
 
-    assert summary(DSN) == {"create_booking": {"pending": 1, "verified": 1, "not_final": 2}}
+    counts = summary(DSN)["create_booking"]
+
+    assert counts["pending"]["count"] == 1
+    assert counts["verified"]["count"] == 1
+    assert counts["not_final"] == 2
 
 
 def test_summary_since_leaves_an_older_action_out(db):
     seed(db, "create_booking", "missing", seconds_ago=2 * 3600)
     seed(db, "create_booking", "missing")
 
-    assert summary(DSN, since="1h") == {"create_booking": {"missing": 1, "not_final": 0}}
+    assert summary(DSN, since="1h")["create_booking"]["missing"]["count"] == 1
+
+
+def test_summary_gives_each_status_its_oldest_created_at(db):
+    stuck = seed(db, "create_booking", "missing", seconds_ago=2 * 3600)
+    seed(db, "create_booking", "missing")
+    spike = seed(db, "create_booking", "mismatch", seconds_ago=PAST_DEADLINE, evidence={"diff": {}})
+
+    counts = summary(DSN)["create_booking"]
+
+    created = {a["action_id"]: a["created_at"] for a in list_actions(DSN)["actions"]}
+    assert counts["missing"]["oldest_created_at"] == created[str(stuck)]
+    assert counts["mismatch"]["oldest_created_at"] == created[str(spike)]
 
 
 def test_summary_of_an_empty_store_is_empty(db):
