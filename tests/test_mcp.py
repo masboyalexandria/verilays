@@ -250,6 +250,7 @@ def test_summary_since_compares_with_the_window_before(db):
 
     tools = summary(DSN, since="1h")
 
+    assert list(tools["create_booking"])[:2] == ["needs_attention", "previous_window"]
     assert tools["create_booking"]["needs_attention"]["mismatch"]["count"] == 1
     assert "missing" not in tools["create_booking"]["needs_attention"]
     assert tools["create_booking"]["verified"] == 0

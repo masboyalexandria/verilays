@@ -35,29 +35,34 @@ LIST_ACTIONS_DESCRIPTION = (
 SUMMARY_DESCRIPTION = (
     "What each tool's actions came to, e.g. {\"create_booking\": {\"needs_attention\": {\"missing\":"
     " {\"count\": 2, \"oldest\": \"2d 7h ago\"}, \"mismatch\": {\"count\": 5, \"oldest\": \"40m ago\","
-    " \"by_field\": {\"room\": {\"count\": 5, \"example_action_id\": \"...\"}}}}, \"verified\": 40,"
-    " \"still_checking\": {\"pending\": 1, \"mismatch\": 1}, \"systems\": [\"postgres\"]}}. systems is"
-    " where the tool's actions were checked (postgres, google_calendar, or a custom check's system"
-    " name); when several tools on the same system fail the same way, say the check on that system is"
-    " the likely cause. Every action is counted once, in one of three places. needs_attention: final"
-    " verdicts that went wrong, by status; each count equals what"
-    " list_actions returns with that status and tool and the same since. verified: final verdicts that"
-    " checked out. still_checking: actions whose verdict can still change, by status (pending, check_error,"
-    " and mismatch or verified before their deadline); a mismatch here may still turn verified, so it isn't"
-    " broken yet. oldest is how long ago the oldest of a status was recorded: hours or days means it has been"
-    " stuck, minutes means a new problem. by_field, on a status whose actions have a diff, says which"
-    " fields differed: how many actions got each one wrong, and the newest one's example_action_id. One"
-    " field behind many failures is one problem; an action with two wrong fields counts under both. When"
-    " you report to the user: lead with each tool's needs_attention, name the by_field field as the likely"
-    " cause, say when oldest is old, and mention still_checking so an empty needs_attention isn't read as"
-    " all clear. since keeps only newer actions: a duration like \"10m\" or \"1h\", or an ISO timestamp"
-    " such as \"2026-12-01T09:00:00Z\". An action older than since isn't counted at all, so to see how long"
-    " something has been stuck, call without since. A duplicate that was verified is counted under"
-    " verified; list_actions with no filters shows duplicates. With since, each tool also has"
-    " previous_window: the needs_attention counts of the window just before, as long as this one (for"
-    " \"1h\", the hour before that). Compare the two: 5 mismatches against 0 before means something just"
-    " broke; 5 against 5 is how it usually is. A tool whose problems are all in previous_window has"
-    " recovered."
+    " \"by_field\": {\"room\": {\"count\": 5, \"example_action_id\": \"...\"}}}}, \"previous_window\":"
+    " {\"mismatch\": 0}, \"verified\": 40, \"still_checking\": {\"pending\": 1, \"mismatch\": 1},"
+    " \"systems\": [\"postgres\"]}}. Every action is counted once, in needs_attention, verified or"
+    " still_checking."
+    " needs_attention: final verdicts that went wrong, by status; each count equals what list_actions"
+    " returns with that status and tool and the same since. oldest is how long ago the oldest of a status"
+    " was recorded: hours or days means it has been stuck, minutes means a new problem. by_field, on a"
+    " status whose actions have a diff, says which fields differed: how many actions got each one wrong,"
+    " and the newest one's example_action_id. One field behind many failures is one problem; an action"
+    " with two wrong fields counts under both."
+    " previous_window, only with since: the needs_attention counts of the window just before, as long as"
+    " this one (for \"1h\", the hour before that)."
+    " verified: final verdicts that checked out."
+    " still_checking: actions whose verdict can still change, by status (pending, check_error, and"
+    " mismatch or verified before their deadline); a mismatch here may still turn verified, so it isn't"
+    " broken yet."
+    " systems: where the tool's actions were checked (postgres, google_calendar, or a custom check's"
+    " system name)."
+    " When you report to the user: lead with each tool's needs_attention and compare it with"
+    " previous_window (5 mismatches against 0 before means something just broke, 5 against 5 is how it"
+    " usually is, problems only in previous_window mean the tool recovered); name the by_field field as"
+    " the likely cause; say when oldest is old; when several tools on the same system fail the same way,"
+    " say the check on that system is the likely cause; and mention still_checking so an empty"
+    " needs_attention isn't read as all clear."
+    " since keeps only newer actions: a duration like \"10m\" or \"1h\", or an ISO timestamp such as"
+    " \"2026-12-01T09:00:00Z\". An action older than since (and its window before) isn't counted at all,"
+    " so to see how long something has been stuck, call without since. A duplicate that was verified is"
+    " counted under verified; list_actions with no filters shows duplicates."
 )
 
 
@@ -148,10 +153,10 @@ def summary(dsn, since=None):
 
     tools = {}
     for row in rows:
-        tool = tools.setdefault(row["tool"],
-                                {"needs_attention": {}, "verified": 0, "still_checking": {}, "systems": []})
-        if since is not None:
-            tool.setdefault("previous_window", {})
+        if row["tool"] not in tools:
+            tools[row["tool"]] = {"needs_attention": {}, **({"previous_window": {}} if since else {}),
+                                  "verified": 0, "still_checking": {}, "systems": []}
+        tool = tools[row["tool"]]
         tool["systems"] = sorted(set(tool["systems"]) | set(row["systems"]))
         if not row["current"]:
             if row["final"] and row["status"] != "verified":
