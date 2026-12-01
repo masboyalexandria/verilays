@@ -33,23 +33,24 @@ LIST_ACTIONS_DESCRIPTION = (
 )
 
 SUMMARY_DESCRIPTION = (
-    "How many actions each tool has in each status, e.g. {\"create_booking\": {\"mismatch\": {\"count\":"
-    " 5, \"oldest_created_at\": \"...\"}, \"pending\": {\"count\": 1, \"oldest_created_at\": \"...\"},"
-    " \"not_final\": 2}}. Use it to see at a glance whether anything is broken, then list_actions for the"
-    " rows behind a count. It counts every matching action, pending ones included, so it has no limit."
-    " Each count equals what list_actions returns with that status and tool, the same since, and"
-    " include_pending true. A status whose actions have a diff (mismatch, ambiguous) also has by_field:"
-    " for each field that differed, how many actions got it wrong and the newest one's example_action_id."
-    " One field behind many failures is one problem; read the example with list_actions instead of all"
-    " of them. An action with two wrong fields counts under both, so by_field can add up to more than"
-    " count. oldest_created_at is when the oldest of them was recorded: an old one has been"
-    " stuck a while, a recent one is a new problem. not_final is how many of the tool's actions can still"
-    " change: pending ones, and mismatch or verified before their deadline. A mismatch counted in"
-    " not_final may still turn verified, so don't report it as broken yet. since keeps only newer"
-    " actions: a duration like \"10m\" or \"1h\", or an ISO timestamp such as \"2026-12-01T09:00:00Z\"."
-    " An action older than since isn't counted at all, so to see how long something has been stuck, call"
-    " without since. A duplicate that was verified is counted under verified; list_actions with no"
-    " filters shows duplicates."
+    "What each tool's actions came to, e.g. {\"create_booking\": {\"needs_attention\": {\"missing\":"
+    " {\"count\": 2, \"oldest\": \"2d 7h ago\"}, \"mismatch\": {\"count\": 5, \"oldest\": \"40m ago\","
+    " \"by_field\": {\"room\": {\"count\": 5, \"example_action_id\": \"...\"}}}}, \"verified\": 40,"
+    " \"still_checking\": {\"pending\": 1, \"mismatch\": 1}}}. Every action is counted once, in one of"
+    " three places. needs_attention: final verdicts that went wrong, by status; each count equals what"
+    " list_actions returns with that status and tool and the same since. verified: final verdicts that"
+    " checked out. still_checking: actions whose verdict can still change, by status (pending, check_error,"
+    " and mismatch or verified before their deadline); a mismatch here may still turn verified, so it isn't"
+    " broken yet. oldest is how long ago the oldest of a status was recorded: hours or days means it has been"
+    " stuck, minutes means a new problem. by_field, on a status whose actions have a diff, says which"
+    " fields differed: how many actions got each one wrong, and the newest one's example_action_id. One"
+    " field behind many failures is one problem; an action with two wrong fields counts under both. When"
+    " you report to the user: lead with each tool's needs_attention, name the by_field field as the likely"
+    " cause, say when oldest is old, and mention still_checking so an empty needs_attention isn't read as"
+    " all clear. since keeps only newer actions: a duration like \"10m\" or \"1h\", or an ISO timestamp"
+    " such as \"2026-12-01T09:00:00Z\". An action older than since isn't counted at all, so to see how long"
+    " something has been stuck, call without since. A duplicate that was verified is counted under"
+    " verified; list_actions with no filters shows duplicates."
 )
 
 
@@ -105,8 +106,8 @@ def list_actions(dsn, status=None, tool=None, run_id=None, since=None, include_p
 
 
 def summary(dsn, since=None):
-    """{tool: {status: {"count", "oldest_created_at", "by_field"?}, "not_final": count}} over every
-    action, pending ones included. by_field is there only for a status with diffs."""
+    """{tool: {"needs_attention": {status: {"count", "oldest", "by_field"?}}, "verified": n,
+    "still_checking": {status: n}}}, each action counted once. by_field is there only for diffs."""
     conditions = ["TRUE"]
     values = []
     if since is not None:
@@ -116,11 +117,11 @@ def summary(dsn, since=None):
 
     with connect_read_only(dsn) as conn:
         rows = conn.execute(
-            "SELECT a.action_type AS tool, a.status, count(*) AS n, min(a.created_at) AS oldest,"
-            f" count(*) FILTER (WHERE NOT {FINAL}) AS not_final"
+            f"SELECT a.action_type AS tool, a.status, {FINAL} AS final, count(*) AS n,"
+            " now() - min(a.created_at) AS age"
             " FROM verilays_actions a"
             f" WHERE {where}"
-            " GROUP BY a.action_type, a.status"
+            " GROUP BY a.action_type, a.status, final"
             " ORDER BY a.action_type, a.status",
             values,
         ).fetchall()
@@ -129,21 +130,35 @@ def summary(dsn, since=None):
             "SELECT a.action_type AS tool, a.status, f.field, count(*) AS n,"
             " (array_agg(a.action_id ORDER BY a.created_at DESC))[1] AS example"
             " FROM verilays_actions a, jsonb_object_keys(a.evidence->'diff') AS f(field)"
-            f" WHERE {where} AND jsonb_typeof(a.evidence->'diff') = 'object'"
+            f" WHERE {where} AND {FINAL} AND jsonb_typeof(a.evidence->'diff') = 'object'"
             " GROUP BY a.action_type, a.status, f.field"
             " ORDER BY a.action_type, a.status, f.field",
             values,
         ).fetchall()
 
-    counts = {}
+    tools = {}
     for row in rows:
-        by_status = counts.setdefault(row["tool"], {"not_final": 0})
-        by_status[row["status"]] = {"count": row["n"], "oldest_created_at": row["oldest"].isoformat()}
-        by_status["not_final"] += row["not_final"]
+        tool = tools.setdefault(row["tool"], {"needs_attention": {}, "verified": 0, "still_checking": {}})
+        if not row["final"]:
+            tool["still_checking"][row["status"]] = row["n"]
+        elif row["status"] == "verified":
+            tool["verified"] = row["n"]
+        else:
+            tool["needs_attention"][row["status"]] = {"count": row["n"], "oldest": _ago(row["age"])}
     for row in field_rows:
-        by_field = counts[row["tool"]][row["status"]].setdefault("by_field", {})
+        by_field = tools[row["tool"]]["needs_attention"][row["status"]].setdefault("by_field", {})
         by_field[row["field"]] = {"count": row["n"], "example_action_id": str(row["example"])}
-    return counts
+    return tools
+
+
+def _ago(age):
+    """timedelta(days=2, hours=7, minutes=5) → "2d 7h ago": the two largest units that aren't zero."""
+    seconds = max(int(age.total_seconds()), 0)
+    days, seconds = divmod(seconds, 86400)
+    hours, seconds = divmod(seconds, 3600)
+    minutes, seconds = divmod(seconds, 60)
+    parts = [f"{n}{unit}" for n, unit in ((days, "d"), (hours, "h"), (minutes, "m"), (seconds, "s")) if n]
+    return " ".join(parts[:2] or ["0s"]) + " ago"
 
 
 def _since_time(since):

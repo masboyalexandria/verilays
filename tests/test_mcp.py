@@ -149,7 +149,7 @@ def test_limit_below_one_is_refused(db, limit):
         list_actions(DSN, limit=limit)
 
 
-def test_summary_counts_equal_what_list_actions_returns_with_pending(db):
+def test_summary_puts_each_action_in_one_place(db):
     seed(db, "create_booking", "verified", seconds_ago=PAST_DEADLINE)
     seed(db, "create_booking", "verified", seconds_ago=PAST_DEADLINE)
     seed(db, "create_booking", "mismatch", seconds_ago=PAST_DEADLINE, evidence={"diff": {}})
@@ -157,49 +157,52 @@ def test_summary_counts_equal_what_list_actions_returns_with_pending(db):
     seed(db, "create_booking", "pending")
     seed(db, "send_email", "missing")
 
-    counts = summary(DSN)
+    tools = summary(DSN)
 
-    for tool, by_status in counts.items():
-        for status, group in by_status.items():
-            if status == "not_final":
-                continue
-            listed = list_actions(DSN, status=[status], tool=tool, include_pending=True)
-            assert group["count"] == len(listed["actions"])
-    assert counts["create_booking"]["mismatch"]["count"] == 2
-    assert counts["create_booking"]["pending"]["count"] == 1
-    assert counts["create_booking"]["not_final"] == 2
-    assert counts["send_email"]["missing"]["count"] == 1
-    assert counts["send_email"]["not_final"] == 0
+    assert tools["create_booking"]["verified"] == 2
+    assert tools["create_booking"]["needs_attention"]["mismatch"]["count"] == 1
+    assert tools["create_booking"]["still_checking"] == {"mismatch": 1, "pending": 1}
+    assert tools["send_email"]["needs_attention"]["missing"]["count"] == 1
+    assert tools["send_email"]["verified"] == 0
+    assert tools["send_email"]["still_checking"] == {}
+
+
+def test_summary_needs_attention_counts_equal_what_list_actions_returns(db):
+    seed(db, "create_booking", "mismatch", seconds_ago=PAST_DEADLINE, evidence={"diff": {}})
+    seed(db, "create_booking", "mismatch", evidence={"diff": {}})  # before its deadline
+    seed(db, "create_booking", "missing")
+    seed(db, "create_booking", "failed", error="RuntimeError('api down')")
+    seed(db, "send_email", "expired", error="ConnectionError('smtp is down')")
+
+    for tool, counts in summary(DSN).items():
+        for status, group in counts["needs_attention"].items():
+            assert group["count"] == len(list_actions(DSN, status=[status], tool=tool)["actions"])
 
 
 def test_summary_of_only_pending_actions_is_not_empty(db):
     seed(db, "create_booking", "pending")
     seed(db, "create_booking", "verified")  # before its deadline
 
-    counts = summary(DSN)["create_booking"]
-
-    assert counts["pending"]["count"] == 1
-    assert counts["verified"]["count"] == 1
-    assert counts["not_final"] == 2
+    assert summary(DSN) == {"create_booking": {
+        "needs_attention": {}, "verified": 0, "still_checking": {"pending": 1, "verified": 1}}}
 
 
 def test_summary_since_leaves_an_older_action_out(db):
     seed(db, "create_booking", "missing", seconds_ago=2 * 3600)
     seed(db, "create_booking", "missing")
 
-    assert summary(DSN, since="1h")["create_booking"]["missing"]["count"] == 1
+    assert summary(DSN, since="1h")["create_booking"]["needs_attention"]["missing"]["count"] == 1
 
 
-def test_summary_gives_each_status_its_oldest_created_at(db):
-    stuck = seed(db, "create_booking", "missing", seconds_ago=2 * 3600)
+def test_summary_says_how_long_ago_each_status_began(db):
+    seed(db, "create_booking", "missing", seconds_ago=2 * 86400 + 7 * 3600 + 30)
     seed(db, "create_booking", "missing")
-    spike = seed(db, "create_booking", "mismatch", seconds_ago=PAST_DEADLINE, evidence={"diff": {}})
+    seed(db, "create_booking", "mismatch", seconds_ago=5 * 3600 + 40 * 60 + 10, evidence={"diff": {}})
 
-    counts = summary(DSN)["create_booking"]
+    needs_attention = summary(DSN)["create_booking"]["needs_attention"]
 
-    created = {a["action_id"]: a["created_at"] for a in list_actions(DSN)["actions"]}
-    assert counts["missing"]["oldest_created_at"] == created[str(stuck)]
-    assert counts["mismatch"]["oldest_created_at"] == created[str(spike)]
+    assert needs_attention["missing"]["oldest"] == "2d 7h ago"
+    assert needs_attention["mismatch"]["oldest"] == "5h 40m ago"
 
 
 def test_summary_groups_a_status_by_the_fields_that_differed(db):
@@ -209,17 +212,18 @@ def test_summary_groups_a_status_by_the_fields_that_differed(db):
         seed(db, "create_booking", "mismatch", seconds_ago=PAST_DEADLINE + 10, evidence={"diff": room})
     newest = seed(db, "create_booking", "mismatch", seconds_ago=PAST_DEADLINE,
                   evidence={"diff": {**room, **date}})
-    seed(db, "create_booking", "missing")
     seed(db, "create_booking", "mismatch", seconds_ago=PAST_DEADLINE, evidence={"diff": "not an object"})
+    seed(db, "create_booking", "mismatch", evidence={"diff": room})  # before its deadline: not counted
+    seed(db, "create_booking", "missing")
 
-    counts = summary(DSN)["create_booking"]
+    needs_attention = summary(DSN)["create_booking"]["needs_attention"]
 
-    assert counts["mismatch"]["count"] == 5
-    assert counts["mismatch"]["by_field"] == {
+    assert needs_attention["mismatch"]["count"] == 5
+    assert needs_attention["mismatch"]["by_field"] == {
         "room": {"count": 4, "example_action_id": str(newest)},
         "date": {"count": 1, "example_action_id": str(newest)},
     }
-    assert "by_field" not in counts["missing"]
+    assert "by_field" not in needs_attention["missing"]
 
 
 def test_summary_of_an_empty_store_is_empty(db):
