@@ -149,8 +149,7 @@ def test_limit_below_one_is_refused(db, limit):
         list_actions(DSN, limit=limit)
 
 
-@pytest.mark.parametrize("include_pending", [False, True])
-def test_summary_counts_equal_what_list_actions_returns(db, include_pending):
+def test_summary_counts_equal_what_list_actions_returns_with_pending(db):
     seed(db, "create_booking", "verified", seconds_ago=PAST_DEADLINE)
     seed(db, "create_booking", "verified", seconds_ago=PAST_DEADLINE)
     seed(db, "create_booking", "mismatch", seconds_ago=PAST_DEADLINE, evidence={"diff": {}})
@@ -158,23 +157,30 @@ def test_summary_counts_equal_what_list_actions_returns(db, include_pending):
     seed(db, "create_booking", "pending")
     seed(db, "send_email", "missing")
 
-    counts = summary(DSN, include_pending=include_pending)
+    counts = summary(DSN)
 
     for tool, by_status in counts.items():
         for status, count in by_status.items():
-            listed = list_actions(DSN, status=[status], tool=tool, include_pending=include_pending)
+            if status == "not_final":
+                continue
+            listed = list_actions(DSN, status=[status], tool=tool, include_pending=True)
             assert count == len(listed["actions"])
-    expected_mismatches = 2 if include_pending else 1
-    assert counts["create_booking"]["mismatch"] == expected_mismatches
-    assert ("pending" in counts["create_booking"]) is include_pending
-    assert counts["send_email"] == {"missing": 1}
+    assert counts["create_booking"] == {"verified": 2, "mismatch": 2, "pending": 1, "not_final": 2}
+    assert counts["send_email"] == {"missing": 1, "not_final": 0}
+
+
+def test_summary_of_only_pending_actions_is_not_empty(db):
+    seed(db, "create_booking", "pending")
+    seed(db, "create_booking", "verified")  # before its deadline
+
+    assert summary(DSN) == {"create_booking": {"pending": 1, "verified": 1, "not_final": 2}}
 
 
 def test_summary_since_leaves_an_older_action_out(db):
     seed(db, "create_booking", "missing", seconds_ago=2 * 3600)
     seed(db, "create_booking", "missing")
 
-    assert summary(DSN, since="1h") == {"create_booking": {"missing": 1}}
+    assert summary(DSN, since="1h") == {"create_booking": {"missing": 1, "not_final": 0}}
 
 
 def test_summary_of_an_empty_store_is_empty(db):

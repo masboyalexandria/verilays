@@ -34,13 +34,15 @@ LIST_ACTIONS_DESCRIPTION = (
 
 SUMMARY_DESCRIPTION = (
     "How many actions each tool has in each status, e.g. {\"create_booking\": {\"verified\": 3,"
-    " \"mismatch\": 1}}. Use it to see at a glance whether anything is broken, then list_actions for the"
-    " rows behind a count. It counts every matching action, so it has no limit. Each count equals what"
-    " list_actions returns with that status and tool and the same since and include_pending."
-    " Only final verdicts are counted unless include_pending is true: pending actions, and mismatch or"
-    " verified before their deadline, can still change. since keeps only newer actions: a duration like"
-    " \"10m\" or \"1h\", or an ISO timestamp such as \"2026-12-01T09:00:00Z\". A duplicate that was"
-    " verified is counted under verified; list_actions with no filters shows duplicates."
+    " \"mismatch\": 1, \"pending\": 1, \"not_final\": 2}}. Use it to see at a glance whether anything is"
+    " broken, then list_actions for the rows behind a count. It counts every matching action, pending"
+    " ones included, so it has no limit. Each count equals what list_actions returns with that status"
+    " and tool, the same since, and include_pending true. not_final is how many of the tool's actions can"
+    " still change: pending ones, and mismatch or verified before their deadline. A mismatch counted in"
+    " not_final may still turn verified, so don't report it as broken yet. since keeps only newer"
+    " actions: a duration like \"10m\" or \"1h\", or an ISO timestamp such as \"2026-12-01T09:00:00Z\"."
+    " A duplicate that was verified is counted under verified; list_actions with no filters shows"
+    " duplicates."
 )
 
 
@@ -95,20 +97,19 @@ def list_actions(dsn, status=None, tool=None, run_id=None, since=None, include_p
     return {"actions": actions, "truncated": len(rows) > limit}
 
 
-def summary(dsn, since=None, include_pending=False):
-    """{tool: {status: count}} over the same actions list_actions would return."""
+def summary(dsn, since=None):
+    """{tool: {status: count, "not_final": count}} over every action, pending ones included."""
     conditions = ["TRUE"]
     values = []
     if since is not None:
         conditions.append("a.created_at >= %s")
         values.append(_since_time(since))
-    if not include_pending:
-        conditions.append(FINAL)
     where = " AND ".join(conditions)
 
     with connect_read_only(dsn) as conn:
         rows = conn.execute(
-            "SELECT a.action_type AS tool, a.status, count(*) AS n"
+            "SELECT a.action_type AS tool, a.status, count(*) AS n,"
+            f" count(*) FILTER (WHERE NOT {FINAL}) AS not_final"
             " FROM verilays_actions a"
             f" WHERE {where}"
             " GROUP BY a.action_type, a.status"
@@ -118,7 +119,9 @@ def summary(dsn, since=None, include_pending=False):
 
     counts = {}
     for row in rows:
-        counts.setdefault(row["tool"], {})[row["status"]] = row["n"]
+        by_status = counts.setdefault(row["tool"], {"not_final": 0})
+        by_status[row["status"]] = row["n"]
+        by_status["not_final"] += row["not_final"]
     return counts
 
 
@@ -171,7 +174,7 @@ def serve(dsn):
 
     @server.tool(name="summary", description=SUMMARY_DESCRIPTION,
                  annotations=ToolAnnotations(read_only_hint=True))
-    def summary_tool(since: str | None = None, include_pending: bool = False) -> dict:
-        return summary(dsn, since=since, include_pending=include_pending)
+    def summary_tool(since: str | None = None) -> dict:
+        return summary(dsn, since=since)
 
     server.run()
