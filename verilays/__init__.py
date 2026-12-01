@@ -190,7 +190,8 @@ def _postgres(tool_name: str | None = None, *, table: str, db: str | None = None
 
 def _google_calendar(tool_name: str | None = None, *, calendar: str | None = None, lookup_field: str | None = None,
                      fields_to_compare: list[str] | dict | None = None, deadline: str = "1m", exists: bool = True,
-                     count_cancelled: bool = False, from_state: bool = False) -> Callable:
+                     count_cancelled: bool = False, duplicate_window: str | None = None,
+                     duplicate_fields: list[str] | None = None, from_state: bool = False) -> Callable:
     """The worker reads the calendar's id from VERILAYS_GOOGLE_CALENDAR and checks the event in it.
 
     calendar: only when the agent books into more than one calendar; calendar="support" reads
@@ -203,14 +204,20 @@ def _google_calendar(tool_name: str | None = None, *, calendar: str | None = Non
     exists=False: for a cancel tool, verified once the event is gone or cancelled. It still needs
     lookup_field, or fields_to_compare with start and attendee_email, to know which event.
     count_cancelled=True: for "was it created?", so an event cancelled right after still counts.
+    duplicate_window or duplicate_fields turn on duplicate detection: an earlier call with the same
+    duplicate_fields values (default: all of fields_to_compare) within the window (default "1m")
+    marks the later one as its duplicate. duplicate_fields=["start"] catches two people in one slot.
     """
     if fields_to_compare is None:
         fields_to_compare = []
     # Fail open: a mistake here must not break the tool, only leave it unchecked.
     try:
         parse_duration(deadline)
+        if duplicate_window is not None:
+            parse_duration(duplicate_window)
         check = GoogleCalendarCheck(calendar=calendar, lookup_field=lookup_field, fields_to_compare=fields_to_compare,
-                                    exists=exists, count_cancelled=count_cancelled)
+                                    exists=exists, count_cancelled=count_cancelled, duplicate_window=duplicate_window,
+                                    duplicate_fields=duplicate_fields)
     except (TypeError, ValueError) as e:
         error = e  # `e` is cleared when the except block ends
         return lambda fn: _leave_unchecked(fn, tool_name, error)

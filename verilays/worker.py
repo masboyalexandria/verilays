@@ -10,8 +10,7 @@ import verilays
 from verilays import webhook
 from verilays.checks import CheckResult, ConfigError, DatabaseDown
 from verilays.platforms import PLATFORMS
-from verilays.systems import SYSTEMS
-from verilays.systems.postgres import PostgresCheck
+from verilays.systems import DUPLICATES, SYSTEMS
 from verilays.store import _jsonb
 
 log = logging.getLogger("verilays")
@@ -230,18 +229,18 @@ def _next_status(old_status, checked_status, past_deadline):
 
 
 def _find_earlier_duplicate(conn, row):
-    """The id of an earlier, not failed, call of the same tool with the same fields_to_compare values
-    within its duplicate_window, or None. Only action.postgres rows have fields_to_compare.
+    """The id of an earlier, not failed, call of the same tool writing the same thing (its system's
+    duplicate_identity) within the duplicate_window, or None.
     """
-    if row["system"] != "postgres" or not row["check"]:
+    identity = DUPLICATES.get(row["system"])
+    if identity is None or not row["check"]:
         return None
-    check = PostgresCheck.from_saved(row["check"])
-    if not check.fields_to_compare:
+    found = identity(row["check"])
+    if found is None:
         return None
-    # shortcut: every field in fields_to_compare counts, so a different `notes` hides a duplicate;
-    # add a separate list of identity fields if that bites.
-    same_values = {argument: row["params"][argument] for argument in check.fields_to_compare.values()}
-    window = verilays.parse_duration(check.duplicate_window)
+    arguments, window = found
+    same_values = {argument: row["params"][argument] for argument in arguments}
+    window = verilays.parse_duration(window)
     earlier = conn.execute(
         "SELECT action_id FROM verilays_actions"
         " WHERE action_type = %s AND params @> %s AND status <> 'failed'"

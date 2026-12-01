@@ -5,7 +5,9 @@ import pytest
 from googleapiclient.errors import HttpError
 
 import verilays
+from tests.conftest import DSN
 from verilays.checks import ConfigError
+from verilays.report import report
 from verilays.systems import google_calendar
 from verilays.worker import run_once
 
@@ -321,4 +323,77 @@ def test_a_bad_count_cancelled_setting_still_runs_the_tool_unchecked(db, bad):
         return {"ok": True}
 
     assert book_meeting("evt1") == {"ok": True}
+    assert db.execute("SELECT count(*) AS n FROM verilays_actions").fetchone()["n"] == 0
+
+
+# --- duplicates: two bookings in one slot ---
+
+NOA = {**EVENT, "id": "evt2", "attendees": [{"email": "noa@example.com"}]}
+
+
+def book(db, monkeypatch, *calls, gap=datetime.timedelta(), **options):
+    """Book each (start, attendee_email) with a calendar tool built from `options`, the calendar holding Dana's and
+    Noa's events at 07:00; every row but the last is moved `gap` earlier. Returns the rows after one pass.
+    """
+    monkeypatch.setattr(google_calendar, "_service", lambda: FakeCalendar([EVENT, NOA]))
+    monkeypatch.setenv("VERILAYS_GOOGLE_CALENDAR", CALENDAR_ID)
+
+    @verilays.action.google_calendar(fields_to_compare=["start", "attendee_email"], **options)
+    def book_meeting(start, attendee_email):
+        return {}
+
+    for start, attendee_email in calls:
+        book_meeting(start, attendee_email)
+    db.execute("UPDATE verilays_actions SET created_at = created_at - %s WHERE created_at < "
+               "(SELECT max(created_at) FROM verilays_actions)", (gap,))
+    run_once()
+    return db.execute("SELECT * FROM verilays_actions ORDER BY created_at").fetchall()
+
+
+def test_two_people_in_one_slot_are_a_duplicate_when_the_slot_is_what_counts(db, monkeypatch):
+    first, second = book(db, monkeypatch, (SEVEN_UTC, "dana@example.com"), (SEVEN_UTC, "noa@example.com"),
+                         duplicate_fields=["start"])
+
+    assert (first["status"], second["status"]) == ("verified", "verified")
+    assert (first["duplicate_of"], second["duplicate_of"]) == (None, first["action_id"])
+    assert "duplicate    " in report(DSN)
+
+
+def test_with_only_a_window_every_compared_field_must_match(db, monkeypatch):
+    rows = book(db, monkeypatch, (SEVEN_UTC, "dana@example.com"), (SEVEN_UTC, "noa@example.com"),
+                (SEVEN_UTC, "dana@example.com"), duplicate_window="5m")
+
+    assert [row["duplicate_of"] for row in rows] == [None, None, rows[0]["action_id"]]
+
+
+def test_another_slot_is_not_a_duplicate(db, monkeypatch):
+    rows = book(db, monkeypatch, (SEVEN_UTC, "dana@example.com"),
+                (SEVEN_UTC + datetime.timedelta(hours=1), "noa@example.com"), duplicate_fields=["start"])
+    assert [row["duplicate_of"] for row in rows] == [None, None]
+
+
+def test_outside_the_window_is_not_a_duplicate(db, monkeypatch):
+    rows = book(db, monkeypatch, (SEVEN_UTC, "dana@example.com"), (SEVEN_UTC, "noa@example.com"),
+                gap=datetime.timedelta(minutes=2), duplicate_fields=["start"])
+    assert rows[1]["duplicate_of"] is None
+
+
+def test_calendar_actions_without_duplicate_options_are_never_duplicates(db, monkeypatch):
+    rows = book(db, monkeypatch, (SEVEN_UTC, "dana@example.com"), (SEVEN_UTC, "dana@example.com"))
+    assert [row["duplicate_of"] for row in rows] == [None, None]
+
+
+@pytest.mark.parametrize("bad", [
+    {"duplicate_fields": ["title"]},                 # not one of fields_to_compare
+    {"duplicate_fields": []},
+    {"duplicate_fields": "start"},
+    {"duplicate_window": "soon"},
+    {"duplicate_window": "5m", "exists": False},     # a cancel doesn't book anything
+], ids=["not compared", "empty", "not a list", "bad window", "with exists=False"])
+def test_a_bad_duplicate_setting_still_runs_the_tool_unchecked(db, bad):
+    @verilays.action.google_calendar(fields_to_compare=["start", "attendee_email"], **bad)
+    def book_meeting(start, attendee_email):
+        return {"ok": True}
+
+    assert book_meeting(SEVEN_UTC, "dana@example.com") == {"ok": True}
     assert db.execute("SELECT count(*) AS n FROM verilays_actions").fetchone()["n"] == 0

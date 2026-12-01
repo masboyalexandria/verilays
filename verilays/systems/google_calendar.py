@@ -29,6 +29,8 @@ class GoogleCalendarCheck:
     fields_to_compare: list | dict
     exists: bool = True
     count_cancelled: bool = False
+    duplicate_window: str | None = None
+    duplicate_fields: list | None = None
 
     def __post_init__(self):
         # Type hints only warn in the editor; this makes a wrong type fail when the tool's file loads.
@@ -43,6 +45,17 @@ class GoogleCalendarCheck:
                 raise ValueError(f"fields_to_compare names {field!r}; an event has {', '.join(EVENT_FIELDS)}")
             if not isinstance(argument, str):
                 raise TypeError(f"argument names must be str, got {field!r}: {argument!r}")
+        # Duplicate detection is off unless one of the two is set; the other takes its default.
+        if self.duplicate_window is not None or self.duplicate_fields is not None:
+            if not self.exists:
+                raise ValueError("a cancel doesn't create anything, so exists=False has no duplicates")
+            if self.duplicate_window is None:
+                self.duplicate_window = "1m"
+            if self.duplicate_fields is None:
+                self.duplicate_fields = list(self.fields_to_compare)
+            unknown = [field for field in self.duplicate_fields if field not in self.fields_to_compare]
+            if unknown or not self.duplicate_fields:
+                raise ValueError(f"duplicate_fields must name some of fields_to_compare, got {self.duplicate_fields!r}")
         if self.count_cancelled and not self.exists:
             raise ValueError("count_cancelled asks whether an event was created; it can't be used with exists=False")
         if self.lookup_field is None and not {"start", "attendee_email"} <= self.fields_to_compare.keys():
@@ -204,6 +217,16 @@ def _service():
         raise ConfigError(f"no Google credentials; set GOOGLE_APPLICATION_CREDENTIALS to the service account's key file ({e})")
     http = google_auth_httplib2.AuthorizedHttp(credentials, http=httplib2.Http(timeout=CHECK_TIMEOUT_SECONDS))
     return build("calendar", "v3", http=http)
+
+
+def duplicate_identity(saved_check):
+    """(the arguments that make two calls the same booking, the window), or None when duplicates are off.
+    Values are compared as the tool passed them, so the same moment written in two time zones differs.
+    """
+    check = GoogleCalendarCheck.from_saved(saved_check)
+    if check.duplicate_window is None:
+        return None
+    return [check.fields_to_compare[field] for field in check.duplicate_fields], check.duplicate_window
 
 
 def verify_from_saved(saved_check, connections):

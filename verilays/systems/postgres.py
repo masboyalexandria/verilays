@@ -102,6 +102,16 @@ def pg_row_matches(connect: Callable, table: str, lookup_field: str | dict, fiel
     return check
 
 
+def duplicate_identity(saved_check):
+    """(the arguments that make two calls the same write, the window), or None when there are none."""
+    check = PostgresCheck.from_saved(saved_check)
+    # shortcut: every field in fields_to_compare counts, so a different `notes` hides a duplicate;
+    # add a separate list of identity fields if that bites.
+    if not check.fields_to_compare:
+        return None
+    return list(check.fields_to_compare.values()), check.duplicate_window
+
+
 # A check is a lookup by key, normally a few ms; past this the database is stuck, not slow.
 CHECK_TIMEOUT_SECONDS = 5
 
