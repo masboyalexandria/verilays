@@ -143,6 +143,20 @@ It sends `missing`, `mismatch`, `ambiguous` and `expired`, once each, only when 
 
 The body's `text` explains what happened in plain sentences, so a Slack incoming webhook shows it as the message. The other fields are for code: `action_id`, `tool_name`, `status`, `evidence`, `error`, the saved `params` and `result`, and `run_id` and `span_id` (`null` when the tool ran outside a trace). If the webhook is down, the worker logs a warning and tries again on its next pass. An alert can arrive twice, so use `action_id` to skip one you've already seen.
 
+### Ask from an agent (MCP)
+
+`verilays mcp` is a read-only MCP server over the action store, so an agent can ask "what failed?". Add it to Claude Code:
+
+```
+claude mcp add verilays -e VERILAYS_DSN=postgresql://... -- uvx --from "verilays[mcp] @ git+https://github.com/yinoni/verilays" verilays mcp
+```
+
+Or install it with `pip install "verilays[mcp] @ git+https://github.com/yinoni/verilays"` and point your MCP client at the command `verilays mcp`, with `VERILAYS_DSN` set.
+
+Its tool `list_actions` returns the same actions `verilays report` lists under "Needs attention", newest first, at most 50. It leaves out verdicts that can still change, such as a `mismatch` before its deadline. Each action has a `reason` (the report's line), the `diff`, the saved `params`, and the `run_id` and `span_id` of the trace.
+
+The server runs on your machine over stdio, with no port, and opens the action store read-only. A read-only database user is still a good idea.
+
 ### Running it on your servers
 
 In production you run two things: a Postgres for the action store, and the worker container. Copy [`.env.example`](.env.example) to `.env` and fill it in:

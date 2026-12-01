@@ -16,6 +16,8 @@ dependencies = [
 [project.optional-dependencies]
 # The worker sends each verdict to Langfuse as a score when LANGFUSE_SECRET_KEY is set.
 langfuse = ["langfuse>=3"]
+# `verilays mcp`: a read-only MCP server over the action store.
+mcp = ["mcp>=2.3"]
 
 [project.scripts]
 verilays = "verilays.cli:main"
@@ -32,3 +34,7 @@ build-backend = "hatchling.build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.uv]
+# Rebuild an install from this folder (uvx --from file://…) when the code changes, not only pyproject.toml.
+cache-keys = [{ file = "pyproject.toml" }, { file = "verilays/**/*.py" }]
