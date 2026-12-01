@@ -57,7 +57,7 @@ Or by hand:
 **1. Install it**, and start the action store (Verilays' own table, in a Postgres you run):
 
 ```
-pip install git+https://github.com/yinoni/verilays
+pip install verilays
 docker compose up -d postgres        # in this repo; the store is on localhost:55432
 ```
 
@@ -123,7 +123,7 @@ The state can be a dict, a `TypedDict`, a dataclass or a Pydantic model. Only th
 When a tool runs inside a Langfuse trace, its action is linked to that trace and tool call. Install the extra and give the worker your Langfuse keys:
 
 ```
-pip install "verilays[langfuse] @ git+https://github.com/yinoni/verilays"
+pip install "verilays[langfuse]"
 export LANGFUSE_PUBLIC_KEY=pk-lf-... LANGFUSE_SECRET_KEY=sk-lf-... LANGFUSE_BASE_URL=https://cloud.langfuse.com
 ```
 
