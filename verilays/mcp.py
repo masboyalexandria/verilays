@@ -36,7 +36,9 @@ SUMMARY_DESCRIPTION = (
     "What each tool's actions came to, e.g. {\"create_booking\": {\"needs_attention\": {\"missing\":"
     " {\"count\": 2, \"oldest\": \"2d 7h ago\"}, \"mismatch\": {\"count\": 5, \"oldest\": \"40m ago\","
     " \"by_field\": {\"room\": {\"count\": 5, \"example_action_id\": \"...\"}}}}, \"verified\": 40,"
-    " \"still_checking\": {\"pending\": 1, \"mismatch\": 1}}}. Every action is counted once, in one of"
+    " \"still_checking\": {\"pending\": 1, \"mismatch\": 1}, \"systems\": [\"postgres\"]}}. systems is"
+    " where the tool's actions were checked (postgres, google_calendar, or a custom check's system name); when several tools on"
+    " the same system fail the same way, say the check on that system is the likely cause. Every action is counted once, in one of"
     " three places. needs_attention: final verdicts that went wrong, by status; each count equals what"
     " list_actions returns with that status and tool and the same since. verified: final verdicts that"
     " checked out. still_checking: actions whose verdict can still change, by status (pending, check_error,"
@@ -107,7 +109,8 @@ def list_actions(dsn, status=None, tool=None, run_id=None, since=None, include_p
 
 def summary(dsn, since=None):
     """{tool: {"needs_attention": {status: {"count", "oldest", "by_field"?}}, "verified": n,
-    "still_checking": {status: n}}}, each action counted once. by_field is there only for diffs."""
+    "still_checking": {status: n}, "systems": [...]}}, each action counted once. by_field is there
+    only for diffs."""
     conditions = ["TRUE"]
     values = []
     if since is not None:
@@ -118,7 +121,7 @@ def summary(dsn, since=None):
     with connect_read_only(dsn) as conn:
         rows = conn.execute(
             f"SELECT a.action_type AS tool, a.status, {FINAL} AS final, count(*) AS n,"
-            " now() - min(a.created_at) AS age"
+            " now() - min(a.created_at) AS age, array_agg(DISTINCT a.system) AS systems"
             " FROM verilays_actions a"
             f" WHERE {where}"
             " GROUP BY a.action_type, a.status, final"
@@ -138,7 +141,9 @@ def summary(dsn, since=None):
 
     tools = {}
     for row in rows:
-        tool = tools.setdefault(row["tool"], {"needs_attention": {}, "verified": 0, "still_checking": {}})
+        tool = tools.setdefault(row["tool"],
+                                {"needs_attention": {}, "verified": 0, "still_checking": {}, "systems": []})
+        tool["systems"] = sorted(set(tool["systems"]) | set(row["systems"]))
         if not row["final"]:
             tool["still_checking"][row["status"]] = row["n"]
         elif row["status"] == "verified":

@@ -184,7 +184,8 @@ def test_summary_of_only_pending_actions_is_not_empty(db):
     seed(db, "create_booking", "verified")  # before its deadline
 
     assert summary(DSN) == {"create_booking": {
-        "needs_attention": {}, "verified": 0, "still_checking": {"pending": 1, "verified": 1}}}
+        "needs_attention": {}, "verified": 0, "still_checking": {"pending": 1, "verified": 1},
+        "systems": ["postgres"]}}
 
 
 def test_summary_since_leaves_an_older_action_out(db):
@@ -224,6 +225,18 @@ def test_summary_groups_a_status_by_the_fields_that_differed(db):
         "date": {"count": 1, "example_action_id": str(newest)},
     }
     assert "by_field" not in needs_attention["missing"]
+
+
+def test_summary_says_which_systems_checked_each_tool(db):
+    seed(db, "create_booking", "missing")
+    moved = seed(db, "create_booking", "verified", seconds_ago=PAST_DEADLINE)
+    db.execute("UPDATE verilays_actions SET system = 'custom' WHERE action_id = %s", (moved,))
+    seed(db, "send_email", "missing")
+
+    tools = summary(DSN)
+
+    assert tools["create_booking"]["systems"] == ["custom", "postgres"]
+    assert tools["send_email"]["systems"] == ["postgres"]
 
 
 def test_summary_of_an_empty_store_is_empty(db):
