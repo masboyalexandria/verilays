@@ -34,3 +34,7 @@ build-backend = "hatchling.build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.uv]
+# Rebuild an install from this folder (uvx --from file://…) when the code changes, not only pyproject.toml.
+cache-keys = [{ file = "pyproject.toml" }, { file = "verilays/**/*.py" }]
