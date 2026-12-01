@@ -32,6 +32,17 @@ LIST_ACTIONS_DESCRIPTION = (
     " Langfuse), and its span_id (the tool call in that trace) when it isn't null."
 )
 
+SUMMARY_DESCRIPTION = (
+    "How many actions each tool has in each status, e.g. {\"create_booking\": {\"verified\": 3,"
+    " \"mismatch\": 1}}. Use it to see at a glance whether anything is broken, then list_actions for the"
+    " rows behind a count. It counts every matching action, so it has no limit. Each count equals what"
+    " list_actions returns with that status and tool and the same since and include_pending."
+    " Only final verdicts are counted unless include_pending is true: pending actions, and mismatch or"
+    " verified before their deadline, can still change. since keeps only newer actions: a duration like"
+    " \"10m\" or \"1h\", or an ISO timestamp such as \"2026-12-01T09:00:00Z\". A duplicate that was"
+    " verified is counted under verified; list_actions with no filters shows duplicates."
+)
+
 
 def connect_read_only(dsn):
     # Postgres refuses writes on this connection even if the DSN's user is allowed to write.
@@ -84,6 +95,33 @@ def list_actions(dsn, status=None, tool=None, run_id=None, since=None, include_p
     return {"actions": actions, "truncated": len(rows) > limit}
 
 
+def summary(dsn, since=None, include_pending=False):
+    """{tool: {status: count}} over the same actions list_actions would return."""
+    conditions = ["TRUE"]
+    values = []
+    if since is not None:
+        conditions.append("a.created_at >= %s")
+        values.append(_since_time(since))
+    if not include_pending:
+        conditions.append(FINAL)
+    where = " AND ".join(conditions)
+
+    with connect_read_only(dsn) as conn:
+        rows = conn.execute(
+            "SELECT a.action_type AS tool, a.status, count(*) AS n"
+            " FROM verilays_actions a"
+            f" WHERE {where}"
+            " GROUP BY a.action_type, a.status"
+            " ORDER BY a.action_type, a.status",
+            values,
+        ).fetchall()
+
+    counts = {}
+    for row in rows:
+        counts.setdefault(row["tool"], {})[row["status"]] = row["n"]
+    return counts
+
+
 def _since_time(since):
     """"1h" → an hour ago. An ISO timestamp is taken as is, in UTC when it has no zone."""
     try:
@@ -130,5 +168,10 @@ def serve(dsn):
                           since: str | None = None, include_pending: bool = False, limit: int = LIMIT) -> dict:
         return list_actions(dsn, status=status, tool=tool, run_id=run_id, since=since,
                             include_pending=include_pending, limit=limit)
+
+    @server.tool(name="summary", description=SUMMARY_DESCRIPTION,
+                 annotations=ToolAnnotations(read_only_hint=True))
+    def summary_tool(since: str | None = None, include_pending: bool = False) -> dict:
+        return summary(dsn, since=since, include_pending=include_pending)
 
     server.run()
