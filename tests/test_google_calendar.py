@@ -247,3 +247,78 @@ def test_a_bad_exists_setting_still_runs_the_tool_unchecked(db, bad):
 
     assert cancel_meeting("evt1") == {"ok": True}
     assert db.execute("SELECT count(*) AS n FROM verilays_actions").fetchone()["n"] == 0
+
+
+# --- count_cancelled=True: "was it created?", even if cancelled since ---
+
+# What Google may keep of a deleted event on a guest's calendar: the id and little else.
+STRIPPED = {"id": "evt1", "status": "cancelled"}
+
+
+def test_a_cancelled_event_still_counts_when_asked_to():
+    by_start = check(FakeCalendar([CANCELLED]), count_cancelled=True)(DANA_AT_SEVEN, None, None)
+    by_event_id = check(FakeCalendar([CANCELLED]), "event_id", count_cancelled=True)(DANA_AT_SEVEN, {"event_id": "evt1"}, None)
+
+    assert (by_start.status, by_event_id.status) == ("verified", "verified")
+    assert by_start.evidence["cancelled"] is True
+
+
+def test_without_the_option_a_cancelled_event_is_still_not_found():
+    assert check(FakeCalendar([CANCELLED]))(DANA_AT_SEVEN, None, None).status == "not_found"
+
+
+def test_a_cancelled_event_with_the_wrong_values_is_a_mismatch():
+    params = {**DANA_AT_SEVEN, "title": "Another visit"}
+    res = check(FakeCalendar([CANCELLED]), fields_to_compare=("start", "attendee_email", "title"),
+                count_cancelled=True)(params, None, None)
+    assert (res.status, list(res.evidence["diff"])) == ("mismatch", ["title"])
+
+
+def test_a_live_event_wins_over_cancelled_ones():
+    old = {**CANCELLED, "id": "old"}
+    res = check(FakeCalendar([old, EVENT]), count_cancelled=True)(DANA_AT_SEVEN, None, None)
+    assert (res.status, res.evidence.get("cancelled")) == ("verified", None)
+
+
+def test_two_cancelled_matches_are_not_ambiguous():
+    twin = {**CANCELLED, "id": "evt2"}
+    assert check(FakeCalendar([CANCELLED, twin]), count_cancelled=True)(DANA_AT_SEVEN, None, None).status == "verified"
+
+
+def test_a_cancelled_event_with_only_its_id_counts_and_says_nothing_was_compared():
+    res = check(FakeCalendar([STRIPPED]), "event_id", count_cancelled=True)(DANA_AT_SEVEN, {"event_id": "evt1"}, None)
+    assert res.status == "verified"
+    assert res.evidence["not_compared"] == ["attendee_email", "start"]
+
+
+def test_a_cancelled_event_with_only_its_id_cant_be_found_by_start():
+    assert check(FakeCalendar([STRIPPED]), count_cancelled=True)(DANA_AT_SEVEN, None, None).status == "not_found"
+
+
+def test_a_booking_cancelled_after_it_was_verified_stays_verified(db, monkeypatch):
+    events = [EVENT]
+    monkeypatch.setattr(google_calendar, "_service", lambda: FakeCalendar(events))
+    monkeypatch.setenv("VERILAYS_GOOGLE_CALENDAR", CALENDAR_ID)
+
+    @verilays.action.google_calendar(fields_to_compare=["start", "attendee_email"], count_cancelled=True,
+                                     deadline="1h")
+    def book_meeting(start, attendee_email):
+        return {}
+
+    book_meeting(SEVEN_UTC, "dana@example.com")
+    run_once()
+    events[:] = [CANCELLED]
+    run_once()
+
+    assert db.execute("SELECT status FROM verilays_actions").fetchone()["status"] == "verified"
+
+
+@pytest.mark.parametrize("bad", [{"count_cancelled": "yes"}, {"count_cancelled": True, "exists": False}],
+                         ids=["not a bool", "makes no sense for a cancel"])
+def test_a_bad_count_cancelled_setting_still_runs_the_tool_unchecked(db, bad):
+    @verilays.action.google_calendar(lookup_field="event_id", **bad)
+    def book_meeting(event_id):
+        return {"ok": True}
+
+    assert book_meeting("evt1") == {"ok": True}
+    assert db.execute("SELECT count(*) AS n FROM verilays_actions").fetchone()["n"] == 0

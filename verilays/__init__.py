@@ -190,7 +190,7 @@ def _postgres(tool_name: str | None = None, *, table: str, db: str | None = None
 
 def _google_calendar(tool_name: str | None = None, *, calendar: str | None = None, lookup_field: str | None = None,
                      fields_to_compare: list[str] | dict | None = None, deadline: str = "1m", exists: bool = True,
-                     from_state: bool = False) -> Callable:
+                     count_cancelled: bool = False, from_state: bool = False) -> Callable:
     """The worker reads the calendar's id from VERILAYS_GOOGLE_CALENDAR and checks the event in it.
 
     calendar: only when the agent books into more than one calendar; calendar="support" reads
@@ -202,6 +202,7 @@ def _google_calendar(tool_name: str | None = None, *, calendar: str | None = Non
     The fields: start, end, title, attendee_email, attendee_name.
     exists=False: for a cancel tool, verified once the event is gone or cancelled. It still needs
     lookup_field, or fields_to_compare with start and attendee_email, to know which event.
+    count_cancelled=True: for "was it created?", so an event cancelled right after still counts.
     """
     if fields_to_compare is None:
         fields_to_compare = []
@@ -209,7 +210,7 @@ def _google_calendar(tool_name: str | None = None, *, calendar: str | None = Non
     try:
         parse_duration(deadline)
         check = GoogleCalendarCheck(calendar=calendar, lookup_field=lookup_field, fields_to_compare=fields_to_compare,
-                                    exists=exists)
+                                    exists=exists, count_cancelled=count_cancelled)
     except (TypeError, ValueError) as e:
         error = e  # `e` is cleared when the except block ends
         return lambda fn: _leave_unchecked(fn, tool_name, error)

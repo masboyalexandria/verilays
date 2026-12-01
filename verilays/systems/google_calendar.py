@@ -28,6 +28,7 @@ class GoogleCalendarCheck:
     lookup_field: str | None = None
     fields_to_compare: list | dict
     exists: bool = True
+    count_cancelled: bool = False
 
     def __post_init__(self):
         # Type hints only warn in the editor; this makes a wrong type fail when the tool's file loads.
@@ -42,6 +43,8 @@ class GoogleCalendarCheck:
                 raise ValueError(f"fields_to_compare names {field!r}; an event has {', '.join(EVENT_FIELDS)}")
             if not isinstance(argument, str):
                 raise TypeError(f"argument names must be str, got {field!r}: {argument!r}")
+        if self.count_cancelled and not self.exists:
+            raise ValueError("count_cancelled asks whether an event was created; it can't be used with exists=False")
         if self.lookup_field is None and not {"start", "attendee_email"} <= self.fields_to_compare.keys():
             raise ValueError("without lookup_field, fields_to_compare needs start and attendee_email to find the event")
 
@@ -111,8 +114,8 @@ def _compare(event, fields_to_compare, params):
     return diff
 
 
-def _get_event(service, calendar_id, event_id):
-    """The event with this id, or None when it doesn't exist or was deleted."""
+def _get_event(service, calendar_id, event_id, count_cancelled=False):
+    """The event with this id, or None when it doesn't exist or (unless count_cancelled) was deleted."""
     try:
         event = service.events().get(calendarId=calendar_id, eventId=event_id).execute()
     except HttpError as e:
@@ -120,13 +123,17 @@ def _get_event(service, calendar_id, event_id):
             return None
         raise
     # get() still returns a deleted event, marked cancelled.
-    if event.get("status") == "cancelled":
+    if event.get("status") == "cancelled" and not count_cancelled:
         return None
     return event
 
 
-def _find_events(service, calendar_id, start, attendee_email):
-    """The events that start at `start` and have this attendee."""
+def _find_events(service, calendar_id, start, attendee_email, count_cancelled=False):
+    """The live events that start at `start` and have this attendee.
+
+    With count_cancelled and no live one, the first cancelled match: it was still created.
+    A deleted event Google kept only the id of can't be matched here.
+    """
     start = _as_datetime(start)
     # timeMax is exclusive, so this window holds events starting at `start`, plus longer ones already running.
     items = service.events().list(
@@ -134,16 +141,18 @@ def _find_events(service, calendar_id, start, attendee_email):
         timeMin=start.isoformat(),
         timeMax=(start + timedelta(seconds=1)).isoformat(),
         singleEvents=True,
+        showDeleted=count_cancelled,
     ).execute().get("items", [])
 
-    matches = []
+    live, cancelled = [], []
     for event in items:
-        if _event_time(event["start"]) == start and _attendee(event, email=attendee_email):
-            matches.append(event)
-    return matches
+        if "start" in event and _event_time(event["start"]) == start and _attendee(event, email=attendee_email):
+            (cancelled if event.get("status") == "cancelled" else live).append(event)
+    return live or cancelled[:1]
 
 
-def calendar_event_matches(service, calendar_id, lookup_field, fields_to_compare, exists=True):
+def calendar_event_matches(service, calendar_id, lookup_field, fields_to_compare, exists=True,
+                           count_cancelled=False):
     """Check that exactly one event in the calendar matches and has the `fields_to_compare` values.
 
     lookup_field: "event_id" reads the event with id result["event_id"] (or params["event_id"]).
@@ -152,18 +161,21 @@ def calendar_event_matches(service, calendar_id, lookup_field, fields_to_compare
     fields_to_compare: {event field: argument}, the fields in EVENT_FIELDS.
     exists=False: for a cancel tool. Verified once no live event is found; while one is still there
     the action stays pending until the deadline, then the worker marks it mismatch.
+    count_cancelled=True: for "was it created?", so an event cancelled since still counts. Google
+    guarantees a deleted event keeps only its id, except on the organizer's calendar: when nothing
+    else is left, it's found by id but its fields aren't compared (evidence: not_compared).
     """
     def check(params, result, row):
         if lookup_field is not None:
             event_id = lookup_value(params, result, lookup_field)
             key = {"event_id": event_id}
-            event = _get_event(service, calendar_id, event_id)
+            event = _get_event(service, calendar_id, event_id, count_cancelled)
             events = [event] if event is not None else []
         else:
             start = params[fields_to_compare["start"]]
             attendee_email = params[fields_to_compare["attendee_email"]]
             key = {"start": start, "attendee_email": attendee_email}
-            events = _find_events(service, calendar_id, start, attendee_email)
+            events = _find_events(service, calendar_id, start, attendee_email, count_cancelled)
 
         if not exists:
             return CheckResult.not_found(key=key, still_exists=True) if events else CheckResult.verified(key=key)
@@ -171,10 +183,14 @@ def calendar_event_matches(service, calendar_id, lookup_field, fields_to_compare
             return CheckResult.not_found(key=key)
         if len(events) > 1:
             return CheckResult.ambiguous(key=key, events=len(events))
-        diff = _compare(events[0], fields_to_compare, params)
+        [event] = events
+        cancelled = {"cancelled": True} if event.get("status") == "cancelled" else {}
+        if "start" not in event:  # a deleted event that kept only its id
+            return CheckResult.verified(key=key, **cancelled, not_compared=sorted(fields_to_compare))
+        diff = _compare(event, fields_to_compare, params)
         if diff:
-            return CheckResult.mismatch(key=key, diff=diff)
-        return CheckResult.verified(key=key)
+            return CheckResult.mismatch(key=key, diff=diff, **cancelled)
+        return CheckResult.verified(key=key, **cancelled)
 
     return check
 
@@ -203,4 +219,5 @@ def verify_from_saved(saved_check, connections):
         raise ConfigError(f"{env} is not set; set it to the id of the calendar to check")
     calendar_id = os.environ[env]
 
-    return calendar_event_matches(_service(), calendar_id, check.lookup_field, check.fields_to_compare, check.exists)
+    return calendar_event_matches(_service(), calendar_id, check.lookup_field, check.fields_to_compare, check.exists,
+                                  check.count_cancelled)
