@@ -21,7 +21,8 @@ LIST_ACTIONS_DESCRIPTION = (
     " went wrong, they mean all of these, not only status failed: call without status. Status failed"
     " is narrower; it means the tool itself raised an error. Filters: status (a list of"
     " statuses, e.g. [\"verified\"]; replaces the needs-attention default), tool (only that tool's"
-    " actions), since (a duration like \"10m\" or \"1h\", or an ISO timestamp such as"
+    " actions), run_id (only that run's actions, every status, so a run's verified actions come back too;"
+    " status still narrows it), since (a duration like \"10m\" or \"1h\", or an ISO timestamp such as"
     " \"2026-12-01T09:00:00Z\"), limit (default 50, at most 500). Only final verdicts are returned"
     " unless include_pending is true: pending actions, and mismatch or verified before their deadline,"
     " can still change, so they are left out by default and an empty list doesn't mean nothing is in"
@@ -37,13 +38,17 @@ def connect_read_only(dsn):
     return psycopg.connect(dsn, row_factory=dict_row, options="-c default_transaction_read_only=on")
 
 
-def list_actions(dsn, status=None, tool=None, since=None, include_pending=False, limit=LIMIT):
+def list_actions(dsn, status=None, tool=None, run_id=None, since=None, include_pending=False, limit=LIMIT):
     """Actions newest first, at most `limit`. With no filters: final verdicts that need attention."""
     if not isinstance(limit, int) or limit < 1:
         raise ValueError(f"limit must be a whole number of at least 1, got {limit!r}")
     limit = min(limit, MAX_LIMIT)
 
-    if status is None:
+    if status is None and run_id is not None:
+        # A run is asked for whole, verified actions included.
+        conditions = []
+        values = []
+    elif status is None:
         conditions = ["(a.status = ANY(%s) OR a.duplicate_of IS NOT NULL)"]
         values = [NEEDS_ATTENTION]
     else:
@@ -52,6 +57,9 @@ def list_actions(dsn, status=None, tool=None, since=None, include_pending=False,
     if tool is not None:
         conditions.append("a.action_type = %s")
         values.append(tool)
+    if run_id is not None:
+        conditions.append("a.run_id = %s")
+        values.append(run_id)
     if since is not None:
         conditions.append("a.created_at >= %s")
         values.append(_since_time(since))
@@ -118,9 +126,9 @@ def serve(dsn):
 
     @server.tool(name="list_actions", description=LIST_ACTIONS_DESCRIPTION,
                  annotations=ToolAnnotations(read_only_hint=True))
-    def list_actions_tool(status: list[str] | None = None, tool: str | None = None, since: str | None = None,
-                          include_pending: bool = False, limit: int = LIMIT) -> dict:
-        return list_actions(dsn, status=status, tool=tool, since=since, include_pending=include_pending,
-                            limit=limit)
+    def list_actions_tool(status: list[str] | None = None, tool: str | None = None, run_id: str | None = None,
+                          since: str | None = None, include_pending: bool = False, limit: int = LIMIT) -> dict:
+        return list_actions(dsn, status=status, tool=tool, run_id=run_id, since=since,
+                            include_pending=include_pending, limit=limit)
 
     server.run()

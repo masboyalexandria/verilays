@@ -8,15 +8,16 @@ from verilays.cli import main
 from verilays.store import _jsonb
 
 
-def seed(db, tool, status, params=None, evidence=None, error=None, duplicate_of=None, seconds_ago=0):
+def seed(db, tool, status, params=None, evidence=None, error=None, duplicate_of=None, seconds_ago=0,
+         run_id=None):
     """One action row as the wrapper and worker would leave it; returns its action_id."""
     store.insert_action(DSN, tool, "postgres", params or {"room": 4, "start_time": "10:00"}, None)
     action_id = db.execute(
         "SELECT action_id FROM verilays_actions ORDER BY created_at DESC LIMIT 1").fetchone()["action_id"]
     db.execute(
-        "UPDATE verilays_actions SET status = %s, evidence = %s, error = %s, duplicate_of = %s,"
+        "UPDATE verilays_actions SET status = %s, evidence = %s, error = %s, duplicate_of = %s, run_id = %s,"
         " created_at = created_at - %s, deadline_at = deadline_at - %s WHERE action_id = %s",
-        (status, _jsonb(evidence) if evidence else None, error, duplicate_of,
+        (status, _jsonb(evidence) if evidence else None, error, duplicate_of, run_id,
          datetime.timedelta(seconds=seconds_ago), datetime.timedelta(seconds=seconds_ago), action_id))
     return action_id
 

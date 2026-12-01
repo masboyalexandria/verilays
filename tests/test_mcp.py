@@ -90,6 +90,24 @@ def test_tool_keeps_only_that_tools_actions(db):
     assert action["tool"] == "cancel_booking"
 
 
+def test_run_id_returns_the_whole_run_verified_included(db):
+    seed(db, "create_booking", "verified", run_id="trace-1", seconds_ago=PAST_DEADLINE)
+    seed(db, "create_booking", "missing", run_id="trace-1")
+    seed(db, "create_booking", "missing", run_id="trace-2")
+
+    result = list_actions(DSN, run_id="trace-1")
+
+    assert statuses(result) == ["missing", "verified"]
+    assert {action["run_id"] for action in result["actions"]} == {"trace-1"}
+
+
+def test_status_narrows_a_run(db):
+    seed(db, "create_booking", "verified", run_id="trace-1", seconds_ago=PAST_DEADLINE)
+    seed(db, "create_booking", "missing", run_id="trace-1")
+
+    assert statuses(list_actions(DSN, run_id="trace-1", status=["missing"])) == ["missing"]
+
+
 @pytest.mark.parametrize("since", ["1h", (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()])
 def test_since_takes_a_duration_or_an_iso_timestamp(db, since):
     seed(db, "create_booking", "missing", params={"room": 1}, seconds_ago=2 * 3600)
