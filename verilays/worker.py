@@ -61,7 +61,7 @@ def _flush(platform):
 BATCH_SIZE = 100
 
 
-def run_once(now=None):
+def run_once(now=None, run_id=None):
     """Check every pending action, and every mismatch or verified before its deadline_at, once per pass,
     in batches of BATCH_SIZE, one transaction per batch.
 
@@ -71,6 +71,7 @@ def run_once(now=None):
     changed it after the agent's write, so it becomes ambiguous (final), never a failure.
     A check that raises keeps the row's status until deadline_at, then expired.
     With VERILAYS_WEBHOOK_URL set, every final failure is then sent there once (see _notify).
+    run_id: check only that run's actions.
     """
     # A row that stays pending must not come back in this pass, so each batch starts after the last one.
     after = (datetime.datetime.min.replace(tzinfo=datetime.timezone.utc), uuid.UUID(int=0))
@@ -91,8 +92,9 @@ def run_once(now=None):
                         "SELECT * FROM verilays_actions"
                         " WHERE (status = 'pending' OR (status IN ('mismatch', 'verified') AND deadline_at > %s))"
                         " AND (created_at, action_id) > (%s, %s)"
+                        " AND (%s::text IS NULL OR run_id = %s)"
                         " ORDER BY created_at, action_id LIMIT %s FOR UPDATE SKIP LOCKED",
-                        (now, *after, BATCH_SIZE),
+                        (now, *after, run_id, run_id, BATCH_SIZE),
                     ).fetchall()
                     # shortcut: one query per row; batch per table (WHERE id = ANY(...))
                     # when pending rows reach the thousands.

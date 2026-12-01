@@ -16,6 +16,10 @@ dependencies = [
 [project.optional-dependencies]
 # The worker sends each verdict to Langfuse as a score when LANGFUSE_SECRET_KEY is set.
 langfuse = ["langfuse>=3"]
+tester = [
+    "livekit-agents==1.8.12",
+    "livekit-api>=1.2.3",
+]
 
 [project.scripts]
 verilays = "verilays.cli:main"

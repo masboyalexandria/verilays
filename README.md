@@ -233,6 +233,33 @@ Your agent calls `verilays.init(...)` with the same store, at an address it can 
 
 With a custom `verify=` check, the worker needs your code: build your own image on top of this one with your module copied in, and add `--app myagent.tools` to the command.
 
+## Test a booking agent on the phone
+
+The tester calls a booking agent's line, books one visit, asks to cancel it, and then checks both against a test calendar. The call opens by saying it's an automated, recorded test, without naming who is calling, and books under the name "Test Caller". Call only lines you may test.
+
+```
+pip install "verilays[tester] @ git+https://github.com/yinoni/verilays"
+verilays tester run --number +97230000000 --language he
+```
+
+It needs:
+
+| Setting | What it is |
+|---|---|
+| `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | a [LiveKit Cloud](https://cloud.livekit.io) project; speech and the model are billed through it |
+| `VERILAYS_TESTER_SIP_TRUNK` | the id of an outbound SIP trunk in that project |
+| `VERILAYS_TESTER_CALLER_ID` | optional: the number to show. Check what the other side will see before your first call: without this, your phone provider picks, and it may be your own number |
+| `VERILAYS_TESTER_EMAIL` | a mailbox used only for tests. The agent is given this address, so it can't contain a `+`: Google Calendar doesn't add invites sent to `name+tag@` |
+| `VERILAYS_GOOGLE_CALENDAR` | that mailbox's calendar id (its address) |
+| `GOOGLE_APPLICATION_CREDENTIALS` | credentials for the calendar: [a key file, or a key-free sign-in](#giving-the-worker-access-to-the-calendar) |
+| `VERILAYS_DSN` | the action store |
+
+**Set up the test calendar once:** in the test account's Google Calendar, under Settings → Event settings → "Add invitations to my calendar", choose "From everyone". Then share the calendar with the service account's address ("See all event details").
+
+Every call books under that one address, so before dialing the tester reads the calendar and asks for a time that has no invite yet, cancelled ones included. If the agent confirms a time that already had one, the booking isn't judged. Run one call at a time: two at once could ask for the same time.
+
+If the other side never takes the email and sends no invite, the booking comes out `missing`. If they can't book on the call (they only take a message), the caller hangs up and the run says so. A call that doesn't connect or drops, or hears nothing from the other side in its first minute, ends with that reason instead of verdicts, and says if a booking may still be on their calendar.
+
 ## How it works
 
 1. The decorator runs your tool unchanged, then records the tool name, a deadline and what the worker needs to check: for `action.postgres`, only the lookup field and the compared fields. A custom `verify=` check also saves the tool's arguments and result.
