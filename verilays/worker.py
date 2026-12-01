@@ -239,6 +239,9 @@ def _find_earlier_duplicate(conn, row):
     if found is None:
         return None
     arguments, window = found
+    # A call can lack one (a LangGraph state without that key): it can't be matched, and must not stop the pass.
+    if any(argument not in row["params"] for argument in arguments):
+        return None
     same_values = {argument: row["params"][argument] for argument in arguments}
     window = verilays.parse_duration(window)
     earlier = conn.execute(

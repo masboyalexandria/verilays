@@ -397,3 +397,21 @@ def test_a_bad_duplicate_setting_still_runs_the_tool_unchecked(db, bad):
 
     assert book_meeting(SEVEN_UTC, "dana@example.com") == {"ok": True}
     assert db.execute("SELECT count(*) AS n FROM verilays_actions").fetchone()["n"] == 0
+
+
+def test_a_call_missing_a_duplicate_field_doesnt_stop_the_pass(db, monkeypatch):
+    monkeypatch.setattr(google_calendar, "_service", lambda: FakeCalendar([EVENT]))
+    monkeypatch.setenv("VERILAYS_GOOGLE_CALENDAR", CALENDAR_ID)
+
+    # A LangGraph node whose state has no "title" this time.
+    @verilays.langgraph.google_calendar(fields_to_compare=["start", "attendee_email", "title"],
+                                        duplicate_fields=["title"])
+    def book_meeting(state):
+        return {}
+
+    book_meeting({"start": SEVEN_UTC, "attendee_email": "dana@example.com"})
+    book_meeting({"start": SEVEN_UTC, "attendee_email": "dana@example.com", "title": "Intro call"})
+    run_once()
+
+    rows = db.execute("SELECT status, duplicate_of FROM verilays_actions ORDER BY created_at").fetchall()
+    assert rows[1] == {"status": "verified", "duplicate_of": None}
