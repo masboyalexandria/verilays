@@ -149,8 +149,7 @@ def test_limit_below_one_is_refused(db, limit):
         list_actions(DSN, limit=limit)
 
 
-@pytest.mark.parametrize("include_pending", [False, True])
-def test_summary_counts_equal_what_list_actions_returns(db, include_pending):
+def test_summary_puts_each_action_in_one_place(db):
     seed(db, "create_booking", "verified", seconds_ago=PAST_DEADLINE)
     seed(db, "create_booking", "verified", seconds_ago=PAST_DEADLINE)
     seed(db, "create_booking", "mismatch", seconds_ago=PAST_DEADLINE, evidence={"diff": {}})
@@ -158,23 +157,112 @@ def test_summary_counts_equal_what_list_actions_returns(db, include_pending):
     seed(db, "create_booking", "pending")
     seed(db, "send_email", "missing")
 
-    counts = summary(DSN, include_pending=include_pending)
+    tools = summary(DSN)
 
-    for tool, by_status in counts.items():
-        for status, count in by_status.items():
-            listed = list_actions(DSN, status=[status], tool=tool, include_pending=include_pending)
-            assert count == len(listed["actions"])
-    expected_mismatches = 2 if include_pending else 1
-    assert counts["create_booking"]["mismatch"] == expected_mismatches
-    assert ("pending" in counts["create_booking"]) is include_pending
-    assert counts["send_email"] == {"missing": 1}
+    assert tools["create_booking"]["verified"] == 2
+    assert tools["create_booking"]["needs_attention"]["mismatch"]["count"] == 1
+    assert tools["create_booking"]["still_checking"] == {"mismatch": 1, "pending": 1}
+    assert tools["send_email"]["needs_attention"]["missing"]["count"] == 1
+    assert tools["send_email"]["verified"] == 0
+    assert tools["send_email"]["still_checking"] == {}
+
+
+def test_summary_needs_attention_counts_equal_what_list_actions_returns(db):
+    seed(db, "create_booking", "mismatch", seconds_ago=PAST_DEADLINE, evidence={"diff": {}})
+    seed(db, "create_booking", "mismatch", evidence={"diff": {}})  # before its deadline
+    seed(db, "create_booking", "missing")
+    seed(db, "create_booking", "failed", error="RuntimeError('api down')")
+    seed(db, "send_email", "expired", error="ConnectionError('smtp is down')")
+
+    for tool, counts in summary(DSN).items():
+        for status, group in counts["needs_attention"].items():
+            assert group["count"] == len(list_actions(DSN, status=[status], tool=tool)["actions"])
+
+
+def test_summary_of_only_pending_actions_is_not_empty(db):
+    seed(db, "create_booking", "pending")
+    seed(db, "create_booking", "verified")  # before its deadline
+
+    assert summary(DSN) == {"create_booking": {
+        "needs_attention": {}, "verified": 0, "still_checking": {"pending": 1, "verified": 1},
+        "systems": ["postgres"]}}
 
 
 def test_summary_since_leaves_an_older_action_out(db):
     seed(db, "create_booking", "missing", seconds_ago=2 * 3600)
     seed(db, "create_booking", "missing")
 
-    assert summary(DSN, since="1h") == {"create_booking": {"missing": 1}}
+    assert summary(DSN, since="1h")["create_booking"]["needs_attention"]["missing"]["count"] == 1
+
+
+def test_summary_says_how_long_ago_each_status_began(db):
+    seed(db, "create_booking", "missing", seconds_ago=2 * 86400 + 7 * 3600 + 30)
+    seed(db, "create_booking", "missing")
+    seed(db, "create_booking", "mismatch", seconds_ago=5 * 3600 + 40 * 60 + 10, evidence={"diff": {}})
+
+    needs_attention = summary(DSN)["create_booking"]["needs_attention"]
+
+    assert needs_attention["missing"]["oldest"] == "2d 7h ago"
+    assert needs_attention["mismatch"]["oldest"] == "5h 40m ago"
+
+
+def test_summary_groups_a_status_by_the_fields_that_differed(db):
+    room = {"room": {"expected": 101, "got": 102}}
+    date = {"date": {"expected": "2026-12-01", "got": "2026-12-02"}}
+    for _ in range(3):
+        seed(db, "create_booking", "mismatch", seconds_ago=PAST_DEADLINE + 10, evidence={"diff": room})
+    newest = seed(db, "create_booking", "mismatch", seconds_ago=PAST_DEADLINE,
+                  evidence={"diff": {**room, **date}})
+    seed(db, "create_booking", "mismatch", seconds_ago=PAST_DEADLINE, evidence={"diff": "not an object"})
+    seed(db, "create_booking", "mismatch", evidence={"diff": room})  # before its deadline: not counted
+    seed(db, "create_booking", "missing")
+    seed(db, "create_booking", "verified", seconds_ago=PAST_DEADLINE, evidence={"diff": room})
+
+    needs_attention = summary(DSN)["create_booking"]["needs_attention"]
+
+    assert needs_attention["mismatch"]["count"] == 5
+    assert needs_attention["mismatch"]["by_field"] == {
+        "room": {"count": 4, "example_action_id": str(newest)},
+        "date": {"count": 1, "example_action_id": str(newest)},
+    }
+    assert "by_field" not in needs_attention["missing"]
+
+
+def test_summary_says_which_systems_checked_each_tool(db):
+    seed(db, "create_booking", "missing")
+    moved = seed(db, "create_booking", "verified", seconds_ago=PAST_DEADLINE)
+    db.execute("UPDATE verilays_actions SET system = 'custom' WHERE action_id = %s", (moved,))
+    seed(db, "send_email", "missing")
+
+    tools = summary(DSN)
+
+    assert tools["create_booking"]["systems"] == ["custom", "postgres"]
+    assert tools["send_email"]["systems"] == ["postgres"]
+
+
+def test_summary_since_compares_with_the_window_before(db):
+    seed(db, "create_booking", "mismatch", seconds_ago=30 * 60, evidence={"diff": {}})  # this hour
+    seed(db, "create_booking", "mismatch", seconds_ago=90 * 60, evidence={"diff": {}})  # the hour before
+    seed(db, "create_booking", "missing", seconds_ago=90 * 60)
+    seed(db, "create_booking", "verified", seconds_ago=90 * 60)
+    seed(db, "create_booking", "missing", seconds_ago=3 * 3600)  # older than both: left out
+    seed(db, "send_email", "missing", seconds_ago=90 * 60)  # recovered: nothing this hour
+
+    tools = summary(DSN, since="1h")
+
+    assert list(tools["create_booking"])[:2] == ["needs_attention", "previous_window"]
+    assert tools["create_booking"]["needs_attention"]["mismatch"]["count"] == 1
+    assert "missing" not in tools["create_booking"]["needs_attention"]
+    assert tools["create_booking"]["verified"] == 0
+    assert tools["create_booking"]["previous_window"] == {"mismatch": 1, "missing": 1}
+    assert tools["send_email"]["needs_attention"] == {}
+    assert tools["send_email"]["previous_window"] == {"missing": 1}
+
+
+def test_summary_without_since_has_no_previous_window(db):
+    seed(db, "create_booking", "missing")
+
+    assert "previous_window" not in summary(DSN)["create_booking"]
 
 
 def test_summary_of_an_empty_store_is_empty(db):

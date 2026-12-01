@@ -33,14 +33,36 @@ LIST_ACTIONS_DESCRIPTION = (
 )
 
 SUMMARY_DESCRIPTION = (
-    "How many actions each tool has in each status, e.g. {\"create_booking\": {\"verified\": 3,"
-    " \"mismatch\": 1}}. Use it to see at a glance whether anything is broken, then list_actions for the"
-    " rows behind a count. It counts every matching action, so it has no limit. Each count equals what"
-    " list_actions returns with that status and tool and the same since and include_pending."
-    " Only final verdicts are counted unless include_pending is true: pending actions, and mismatch or"
-    " verified before their deadline, can still change. since keeps only newer actions: a duration like"
-    " \"10m\" or \"1h\", or an ISO timestamp such as \"2026-12-01T09:00:00Z\". A duplicate that was"
-    " verified is counted under verified; list_actions with no filters shows duplicates."
+    "What each tool's actions came to, e.g. {\"create_booking\": {\"needs_attention\": {\"missing\":"
+    " {\"count\": 2, \"oldest\": \"2d 7h ago\"}, \"mismatch\": {\"count\": 5, \"oldest\": \"40m ago\","
+    " \"by_field\": {\"room\": {\"count\": 5, \"example_action_id\": \"...\"}}}}, \"previous_window\":"
+    " {\"mismatch\": 0}, \"verified\": 40, \"still_checking\": {\"pending\": 1, \"mismatch\": 1},"
+    " \"systems\": [\"postgres\"]}}. Every action is counted once, in needs_attention, verified or"
+    " still_checking."
+    " needs_attention: final verdicts that went wrong, by status; each count equals what list_actions"
+    " returns with that status and tool and the same since. oldest is how long ago the oldest of a status"
+    " was recorded: hours or days means it has been stuck, minutes means a new problem. by_field, on a"
+    " status whose actions have a diff, says which fields differed: how many actions got each one wrong,"
+    " and the newest one's example_action_id. One field behind many failures is one problem; an action"
+    " with two wrong fields counts under both."
+    " previous_window, only with since: the needs_attention counts of the window just before, as long as"
+    " this one (for \"1h\", the hour before that)."
+    " verified: final verdicts that checked out."
+    " still_checking: actions whose verdict can still change, by status (pending, check_error, and"
+    " mismatch or verified before their deadline); a mismatch here may still turn verified, so it isn't"
+    " broken yet."
+    " systems: where the tool's actions were checked (postgres, google_calendar, or a custom check's"
+    " system name)."
+    " When you report to the user: lead with each tool's needs_attention and compare it with"
+    " previous_window (5 mismatches against 0 before means something just broke, 5 against 5 is how it"
+    " usually is, problems only in previous_window mean the tool recovered); name the by_field field as"
+    " the likely cause; say when oldest is old; when several tools on the same system fail the same way,"
+    " say the check on that system is the likely cause; and mention still_checking so an empty"
+    " needs_attention isn't read as all clear."
+    " since keeps only newer actions: a duration like \"10m\" or \"1h\", or an ISO timestamp such as"
+    " \"2026-12-01T09:00:00Z\". An action older than since (and its window before) isn't counted at all,"
+    " so to see how long something has been stuck, call without since. A duplicate that was verified is"
+    " counted under verified; list_actions with no filters shows duplicates."
 )
 
 
@@ -95,31 +117,70 @@ def list_actions(dsn, status=None, tool=None, run_id=None, since=None, include_p
     return {"actions": actions, "truncated": len(rows) > limit}
 
 
-def summary(dsn, since=None, include_pending=False):
-    """{tool: {status: count}} over the same actions list_actions would return."""
-    conditions = ["TRUE"]
-    values = []
-    if since is not None:
-        conditions.append("a.created_at >= %s")
-        values.append(_since_time(since))
-    if not include_pending:
-        conditions.append(FINAL)
-    where = " AND ".join(conditions)
+def summary(dsn, since=None):
+    """{tool: {"needs_attention": {status: {"count", "oldest", "by_field"?}}, "verified": n,
+    "still_checking": {status: n}, "systems": [...], "previous_window"?: {status: n}}}, each action
+    counted once. by_field is there only for diffs; previous_window only with since."""
+    if since is None:
+        where, current, values = "TRUE", "TRUE", {}
+    else:
+        # The previous window is as long as this one and ends where it starts.
+        where = "a.created_at >= %(start)s - (now() - %(start)s)"
+        current = "a.created_at >= %(start)s"
+        values = {"start": _since_time(since)}
 
     with connect_read_only(dsn) as conn:
         rows = conn.execute(
-            "SELECT a.action_type AS tool, a.status, count(*) AS n"
+            f"SELECT a.action_type AS tool, a.status, {FINAL} AS final, {current} AS current, count(*) AS n,"
+            " now() - min(a.created_at) AS age, array_agg(DISTINCT a.system) AS systems"
             " FROM verilays_actions a"
             f" WHERE {where}"
-            " GROUP BY a.action_type, a.status"
+            " GROUP BY a.action_type, a.status, final, current"
             " ORDER BY a.action_type, a.status",
             values,
         ).fetchall()
+        # A diff that isn't an object (a custom verify= can return anything) has no field names.
+        field_rows = conn.execute(
+            "SELECT a.action_type AS tool, a.status, f.field, count(*) AS n,"
+            " (array_agg(a.action_id ORDER BY a.created_at DESC))[1] AS example"
+            " FROM verilays_actions a, jsonb_object_keys(a.evidence->'diff') AS f(field)"
+            f" WHERE {where} AND {current} AND {FINAL} AND a.status <> 'verified'"
+            " AND jsonb_typeof(a.evidence->'diff') = 'object'"
+            " GROUP BY a.action_type, a.status, f.field"
+            " ORDER BY a.action_type, a.status, f.field",
+            values,
+        ).fetchall()
 
-    counts = {}
+    tools = {}
     for row in rows:
-        counts.setdefault(row["tool"], {})[row["status"]] = row["n"]
-    return counts
+        if row["tool"] not in tools:
+            tools[row["tool"]] = {"needs_attention": {}, **({"previous_window": {}} if since else {}),
+                                  "verified": 0, "still_checking": {}, "systems": []}
+        tool = tools[row["tool"]]
+        tool["systems"] = sorted(set(tool["systems"]) | set(row["systems"]))
+        if not row["current"]:
+            if row["final"] and row["status"] != "verified":
+                tool["previous_window"][row["status"]] = row["n"]
+        elif not row["final"]:
+            tool["still_checking"][row["status"]] = row["n"]
+        elif row["status"] == "verified":
+            tool["verified"] = row["n"]
+        else:
+            tool["needs_attention"][row["status"]] = {"count": row["n"], "oldest": _ago(row["age"])}
+    for row in field_rows:
+        by_field = tools[row["tool"]]["needs_attention"][row["status"]].setdefault("by_field", {})
+        by_field[row["field"]] = {"count": row["n"], "example_action_id": str(row["example"])}
+    return tools
+
+
+def _ago(age):
+    """timedelta(days=2, hours=7, minutes=5) → "2d 7h ago": the two largest units that aren't zero."""
+    seconds = max(int(age.total_seconds()), 0)
+    days, seconds = divmod(seconds, 86400)
+    hours, seconds = divmod(seconds, 3600)
+    minutes, seconds = divmod(seconds, 60)
+    parts = [f"{n}{unit}" for n, unit in ((days, "d"), (hours, "h"), (minutes, "m"), (seconds, "s")) if n]
+    return " ".join(parts[:2] or ["0s"]) + " ago"
 
 
 def _since_time(since):
@@ -171,7 +232,7 @@ def serve(dsn):
 
     @server.tool(name="summary", description=SUMMARY_DESCRIPTION,
                  annotations=ToolAnnotations(read_only_hint=True))
-    def summary_tool(since: str | None = None, include_pending: bool = False) -> dict:
-        return summary(dsn, since=since, include_pending=include_pending)
+    def summary_tool(since: str | None = None) -> dict:
+        return summary(dsn, since=since)
 
     server.run()
