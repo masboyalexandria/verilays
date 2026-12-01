@@ -118,6 +118,22 @@ def create_booking(state):
 
 The state can be a dict, a `TypedDict`, a dataclass or a Pydantic model. Only the checked keys are saved. For a node that writes outside Postgres, use `@verilays.langgraph(system=..., verify=fn)`, which saves the whole state as the arguments.
 
+### Using Google Calendar?
+
+When the tool books into a calendar, use `verilays.action.google_calendar` and let the worker read the event back:
+
+```python
+@verilays.action.google_calendar(fields_to_compare={"start": "start_time", "attendee_email": "email"})
+def book_visit(start_time, email):
+    calendar.events().insert(...)
+```
+
+The worker needs `GOOGLE_APPLICATION_CREDENTIALS` (a service account's key file), the calendar shared with that service account, and `VERILAYS_GOOGLE_CALENDAR` set to the calendar's id. It only reads. Without a `lookup_field` (an event id the tool returns or takes), the event is found by its start time and attendee email.
+
+- **A cancel tool:** `exists=False` is verified once the event is gone or cancelled. A live event still there at the deadline is a mismatch.
+- **Cancelled right after booking?** `count_cancelled=True` keeps a cancelled event counting as created. Google guarantees a deleted event keeps only its id, except on the organizer's own calendar, so on a guest's calendar a cancelled event may not be found by its start time.
+- **Two bookings in one slot:** `duplicate_fields=["start"]` marks the second booking of a slot as a duplicate, even for another person. `duplicate_window` (default `"1m"`) is how far apart they can be. Times are compared as the tool passed them.
+
 ### Using Langfuse?
 
 When a tool runs inside a Langfuse trace, its action is linked to that trace and tool call. Install the extra and give the worker your Langfuse keys:
