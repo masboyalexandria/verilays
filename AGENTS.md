@@ -39,6 +39,7 @@ Where things live:
 - `verilays/systems/`: one file per checked system. `systems/postgres.py` has `PostgresCheck`, what the decorator saves; `pg_row_matches`, the lookup; and `verify_from_saved`, which opens the connection from `VERILAYS_POSTGRES` (or `VERILAYS_POSTGRES_<DB>`). `SYSTEMS` in `systems/__init__.py` maps a system name to its `verify_from_saved`.
 - `verilays/worker.py`: the check loop.
 - `verilays/store.py`: the action store table. `verilays/report.py`: `verilays report`.
+- `verilays/tester/`: `verilays tester run`, which calls a booking agent. `caller.py` is the LiveKit agent, `phone.py` the SIP line, `run.py` the call flow and its summary. Its call tests need `uv sync --extra tester`, and are skipped without it.
 - `docs/features/v0-sdk/design.md`: the design, including statuses and deadlines.
 
 Rules every change keeps:

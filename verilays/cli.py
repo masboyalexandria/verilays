@@ -1,6 +1,7 @@
 import importlib
 import logging
 import os
+import re
 import signal
 import sys
 import threading
@@ -9,6 +10,8 @@ import click
 
 import verilays
 from verilays.report import report as build_report
+from verilays.tester.run import CalendarDown, StoreDown
+from verilays.tester.settings import SettingsError, load
 from verilays.worker import retry_check_errors, run_every, run_once
 
 
@@ -49,6 +52,34 @@ def worker(app, once, every):
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda signum, frame: stop.set())
     run_every(every, stop)
+
+
+@main.group()
+def tester():
+    """Call a booking agent and check that what it said actually arrived."""
+
+
+@tester.command()
+@click.option("--number", required=True, help="The line to call, in international form, e.g. +97230000000.")
+@click.option("--language", type=click.Choice(["he", "en"]), default="he", show_default=True)
+def run(number, language):
+    """Book one visit on a call, cancel it, and check both against the test calendar."""
+    if not re.fullmatch(r"\+\d{8,15}", number):
+        raise click.BadParameter("use the international form with no spaces, e.g. +97230000000", param_hint="--number")
+    try:
+        settings = load(os.environ)
+    except SettingsError as e:
+        raise click.ClickException(str(e))
+    try:
+        from verilays.tester.run_command import run_tester
+    except ModuleNotFoundError as e:
+        raise click.ClickException(f"the tester needs its extra: pip install \"verilays[tester]\" ({e.name} is missing)")
+    logging.basicConfig(format="%(levelname)s %(message)s")
+    logging.getLogger("verilays").setLevel(logging.INFO)
+    try:
+        click.echo(run_tester(settings, number, language))
+    except (StoreDown, CalendarDown) as e:
+        raise click.ClickException(str(e))
 
 
 @main.command()
