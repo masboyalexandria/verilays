@@ -77,6 +77,15 @@ def test_needs_attention_lists_problems_with_a_reason_and_skips_good_rows(db, mo
     assert len(attention.splitlines()) == 6
 
 
+def test_a_record_that_should_be_gone_says_so_in_words(db, monkeypatch):
+    seed(db, "cancel_meeting", "mismatch", evidence={"key": {"event_id": "evt1"}, "still_exists": True})
+
+    attention = report(monkeypatch).split("Needs attention\n")[1]
+
+    assert "still there, but it should have been deleted" in attention
+    assert "still_exists" not in attention
+
+
 def test_ambiguous_says_what_changed_after_verified(db, monkeypatch):
     seed(db, "create_booking", "ambiguous", params={"room": 4}, evidence={
         "changed_after_verify": True, "key": {"id": 1},

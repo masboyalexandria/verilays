@@ -59,6 +59,8 @@ def _attention_line(row):
                     for field, d in evidence["diff"].items()]
     elif status == "ambiguous" and evidence.get("changed_after_verify"):
         reasons.append("changed after verified: no longer found")
+    elif status == "mismatch" and evidence.get("still_exists"):
+        reasons.append("still there, but it should have been deleted")
     elif status == "missing":
         reasons.append(f"not found after {row['deadline_at'] - row['created_at']}")
     elif status == "expired":
