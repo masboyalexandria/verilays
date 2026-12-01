@@ -8,6 +8,7 @@ import threading
 import click
 
 import verilays
+from verilays.mcp import serve
 from verilays.report import report as build_report
 from verilays.worker import retry_check_errors, run_every, run_once
 
@@ -57,3 +58,15 @@ def report():
     if "VERILAYS_DSN" not in os.environ:
         raise click.ClickException("no DSN: set VERILAYS_DSN to the action store's URL")
     click.echo(build_report(os.environ["VERILAYS_DSN"]))
+
+
+@main.command("mcp")
+def mcp_server():
+    """Run a read-only MCP server over stdio, so an agent can ask which actions failed."""
+    if "VERILAYS_DSN" not in os.environ:
+        raise click.ClickException("no DSN: set VERILAYS_DSN to the action store's URL")
+    try:
+        import mcp  # noqa: F401
+    except ImportError:
+        raise click.ClickException("the MCP server needs the mcp extra: pip install \"verilays[mcp]\"")
+    serve(os.environ["VERILAYS_DSN"])
