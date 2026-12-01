@@ -145,13 +145,37 @@ The body's `text` explains what happened in plain sentences, so a Slack incoming
 
 ### Ask from an agent (MCP)
 
-`verilays mcp` is a read-only MCP server over the action store, so an agent can ask "what failed?". Add it to Claude Code:
+`verilays mcp` is a read-only MCP server over the action store, so an agent can ask "what failed?". It runs with [`uv`](https://docs.astral.sh/uv/), which downloads `verilays` from PyPI the first time it starts:
 
 ```
-claude mcp add verilays -e VERILAYS_DSN=postgresql://... -- uvx --from "verilays[mcp] @ git+https://github.com/yinoni/verilays" verilays mcp
+curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
-Or install it with `pip install "verilays[mcp] @ git+https://github.com/yinoni/verilays"` and point your MCP client at the command `verilays mcp`, with `VERILAYS_DSN` set.
+Add it to Claude Code:
+
+```
+claude mcp add verilays -e VERILAYS_DSN=postgresql://... -- uvx --from "verilays[mcp]" verilays mcp
+```
+
+Or to Claude Desktop: open Settings → Developer → Edit Config, add this to `claude_desktop_config.json`, and restart Claude Desktop:
+
+```json
+{
+  "mcpServers": {
+    "verilays": {
+      "command": "/Users/you/.local/bin/uvx",
+      "args": ["--from", "verilays[mcp]", "verilays", "mcp"],
+      "env": {
+        "VERILAYS_DSN": "postgresql://user:password@host:5432/dbname"
+      }
+    }
+  }
+}
+```
+
+`command` is the full path that `which uvx` prints, because Claude Desktop doesn't use your shell's `PATH`. `VERILAYS_DSN` is the action store, the database you pass to `verilays.init`.
+
+For any other MCP client, `pip install "verilays[mcp]"` and point it at the command `verilays mcp`, with `VERILAYS_DSN` set.
 
 Its tool `list_actions` returns the same actions `verilays report` lists under "Needs attention", newest first, at most 50. It leaves out verdicts that can still change, such as a `mismatch` before its deadline. Each action has a `reason` (the report's line), the `diff`, the saved `params`, and the `run_id` and `span_id` of the trace.
 
