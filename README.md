@@ -141,7 +141,7 @@ export VERILAYS_WEBHOOK_URL=https://your-app.example.com/verilays-alerts
 
 It sends `missing`, `mismatch`, `ambiguous` and `expired`, once each, only when the status is final. A `mismatch` is sent when its deadline passes, since a later check could still make it `verified`. So with a 1 hour deadline, a mismatch alert arrives up to 1 hour after the tool ran.
 
-The body's `text` explains what happened in plain sentences, so a Slack incoming webhook shows it as the message. The other fields are for code: `action_id`, `tool_name`, `status`, `evidence`, `error`, the saved `params` and `result`, and `run_id` and `span_id` (`null` when the tool ran outside a trace). If the webhook is down, the worker logs a warning and tries again on its next pass. An alert can arrive twice, so use `action_id` to skip one you've already seen.
+The body's `text` explains what happened in plain sentences, so a Slack incoming webhook shows it as the message. The other fields are for code: `action_id`, `tool_name`, `status`, `checker_version`, `evidence`, `error`, the saved `params` and `result`, and `run_id` and `span_id` (`null` when the tool ran outside a trace). If the webhook is down, the worker logs a warning and tries again on its next pass. An alert can arrive twice, so use `action_id` to skip one you've already seen.
 
 ### Ask from an agent (MCP)
 
@@ -254,6 +254,8 @@ Everything runs in your infrastructure: the action store is your Postgres, and t
 | `check_error` | the worker is set up wrong (e.g. a missing `VERILAYS_POSTGRES`); retried when it restarts |
 
 An action with the same `fields_to_compare` values as one inside `duplicate_window` (default `1m`) is listed as a duplicate of it.
+
+Every verdict also records the version of Verilays that produced it (`checker_version` in the store, the webhook payload and the MCP action; "checked by verilays …" in the report and the Langfuse comment), so a verdict can be re-audited against the exact rules that made it.
 
 ## What it doesn't do (yet)
 

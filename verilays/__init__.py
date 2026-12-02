@@ -7,10 +7,12 @@ import re
 from collections.abc import Callable
 
 from verilays import store
-from verilays.checks import by_column, check_with_finder
+from verilays.checks import CHECKER_VERSION, by_column, check_with_finder
 from verilays.systems.google_calendar import GoogleCalendarCheck
 from verilays.systems.postgres import PostgresCheck
 from opentelemetry import trace
+
+__version__ = CHECKER_VERSION
 
 log = logging.getLogger(__name__)
 _dsn = None
