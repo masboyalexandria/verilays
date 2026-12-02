@@ -179,6 +179,10 @@ For any other MCP client, `pip install "verilays[mcp]"` and point it at the comm
 
 Its tool `list_actions` returns the same actions `verilays report` lists under "Needs attention", newest first, at most 50. It leaves out verdicts that can still change, such as a `mismatch` before its deadline. Each action has a `reason` (the report's line), the `diff`, the saved `params`, and the `run_id` and `span_id` of the trace.
 
+Its tool `summary` gives each tool's counts: what needs attention by status, how many verified, and what's still being checked. For a `mismatch`, `by_field` names the fields that differed, with `failing_since`, when each field started failing, so a new break stands out from an old one. `since` (e.g. `"1h"`) compares it with the window before.
+
+`uvx` reuses the version it installed first. To update to the newest release, run `uvx --refresh --from "verilays[mcp]" verilays mcp` once.
+
 The server runs on your machine over stdio, with no port, and opens the action store read-only. A read-only database user is still a good idea.
 
 ### Running it on your servers
