@@ -35,7 +35,8 @@ LIST_ACTIONS_DESCRIPTION = (
 SUMMARY_DESCRIPTION = (
     "What each tool's actions came to, e.g. {\"create_booking\": {\"needs_attention\": {\"missing\":"
     " {\"count\": 2, \"oldest\": \"2d 7h ago\"}, \"mismatch\": {\"count\": 5, \"oldest\": \"40m ago\","
-    " \"by_field\": {\"room\": {\"count\": 5, \"example_action_id\": \"...\"}}}}, \"previous_window\":"
+    " \"by_field\": {\"room\": {\"count\": 5, \"failing_since\": \"40m ago\","
+    " \"failing_since_at\": \"2026-12-01T09:20:00+00:00\", \"example_action_id\": \"...\"}}}}, \"previous_window\":"
     " {\"mismatch\": 0}, \"verified\": 40, \"still_checking\": {\"pending\": 1, \"mismatch\": 1},"
     " \"systems\": [\"postgres\"]}}. Every action is counted once, in needs_attention, verified or"
     " still_checking."
@@ -44,7 +45,11 @@ SUMMARY_DESCRIPTION = (
     " was recorded: hours or days means it has been stuck, minutes means a new problem. by_field, on a"
     " status whose actions have a diff, says which fields differed: how many actions got each one wrong,"
     " and the newest one's example_action_id. One field behind many failures is one problem; an action"
-    " with two wrong fields counts under both."
+    " with two wrong fields counts under both. failing_since is when the field's current run of failures"
+    " began: its first failure after the last action where it matched, looked up beyond since. It is"
+    " counted per field, so a field that broke 40m ago shows 40m even while another field on the tool has"
+    " failed all week. null means the field has matched since, so it's fixed. failing_since_at is the same"
+    " moment as a timestamp; quote that one later, since \"40m ago\" goes stale."
     " previous_window, only with since: the needs_attention counts of the window just before, as long as"
     " this one (for \"1h\", the hour before that)."
     " verified: final verdicts that checked out."
@@ -56,7 +61,7 @@ SUMMARY_DESCRIPTION = (
     " When you report to the user: lead with each tool's needs_attention and compare it with"
     " previous_window (5 mismatches against 0 before means something just broke, 5 against 5 is how it"
     " usually is, problems only in previous_window mean the tool recovered); name the by_field field as"
-    " the likely cause; say when oldest is old; when several tools on the same system fail the same way,"
+    " the likely cause, new breaks (recent failing_since) before old ones; say when oldest is old; when several tools on the same system fail the same way,"
     " say the check on that system is the likely cause; and mention still_checking so an empty"
     " needs_attention isn't read as all clear."
     " since keeps only newer actions: a duration like \"10m\" or \"1h\", or an ISO timestamp such as"
@@ -139,11 +144,38 @@ def summary(dsn, since=None):
             " ORDER BY a.action_type, a.status",
             values,
         ).fetchall()
+        # One row per field in a final failure's diff inside since, with when its current run of failures began.
+        # failing_since looks over all history: a field failing all week must not start at the window's edge.
+        # A field matched when the check compared it (fields_to_compare or expected) and it isn't in the diff.
+        # A custom verify= check saves no compared fields, so its fields never match: the first failure counts.
         # A diff that isn't an object (a custom verify= can return anything) has no field names.
         field_rows = conn.execute(
-            "SELECT a.action_type AS tool, a.status, f.field, count(*) AS n,"
-            " (array_agg(a.action_id ORDER BY a.created_at DESC))[1] AS example"
-            " FROM verilays_actions a, jsonb_object_keys(a.evidence->'diff') AS f(field)"
+            "WITH outcomes AS ("
+            "  SELECT a.action_type AS tool, a.status, f.field, a.created_at,"
+            "   a.status <> 'verified' AND jsonb_typeof(a.evidence->'diff') = 'object'"
+            "    AND a.evidence->'diff' ? f.field AS failed"
+            "  FROM verilays_actions a, jsonb_object_keys("
+            "   coalesce(a.\"check\"->'fields_to_compare', '{}')"
+            "   || coalesce(nullif(a.\"check\"->'expected', 'null'), '{}')"
+            "   || CASE WHEN jsonb_typeof(a.evidence->'diff') = 'object' THEN a.evidence->'diff' ELSE '{}' END"
+            "  ) AS f(field)"
+            f"  WHERE {FINAL}"
+            "),"
+            # Only verified and mismatch compared the fields; a missing action compared nothing.
+            " last_match AS ("
+            "  SELECT tool, field, max(created_at) AS at FROM outcomes"
+            "  WHERE NOT failed AND status IN ('verified', 'mismatch') GROUP BY tool, field"
+            "),"
+            " failing_since AS ("
+            "  SELECT o.tool, o.field, min(o.created_at) AS at FROM outcomes o"
+            "  LEFT JOIN last_match m ON m.tool = o.tool AND m.field = o.field"
+            "  WHERE o.failed AND (m.at IS NULL OR o.created_at > m.at) GROUP BY o.tool, o.field"
+            ")"
+            " SELECT a.action_type AS tool, a.status, f.field, count(*) AS n,"
+            " (array_agg(a.action_id ORDER BY a.created_at DESC))[1] AS example,"
+            " min(s.at) AS failing_since_at, now() - min(s.at) AS failing_since_age"
+            " FROM verilays_actions a CROSS JOIN jsonb_object_keys(a.evidence->'diff') AS f(field)"
+            " LEFT JOIN failing_since s ON s.tool = a.action_type AND s.field = f.field"
             f" WHERE {where} AND {current} AND {FINAL} AND a.status <> 'verified'"
             " AND jsonb_typeof(a.evidence->'diff') = 'object'"
             " GROUP BY a.action_type, a.status, f.field"
@@ -169,7 +201,14 @@ def summary(dsn, since=None):
             tool["needs_attention"][row["status"]] = {"count": row["n"], "oldest": _ago(row["age"])}
     for row in field_rows:
         by_field = tools[row["tool"]]["needs_attention"][row["status"]].setdefault("by_field", {})
-        by_field[row["field"]] = {"count": row["n"], "example_action_id": str(row["example"])}
+        # None when the field has matched since its last failure: it's fixed.
+        started = row["failing_since_at"]
+        by_field[row["field"]] = {
+            "count": row["n"],
+            "failing_since": _ago(row["failing_since_age"]) if started else None,
+            "failing_since_at": started.isoformat() if started else None,
+            "example_action_id": str(row["example"]),
+        }
     return tools
 
 

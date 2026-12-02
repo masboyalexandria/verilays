@@ -221,11 +221,83 @@ def test_summary_groups_a_status_by_the_fields_that_differed(db):
     needs_attention = summary(DSN)["create_booking"]["needs_attention"]
 
     assert needs_attention["mismatch"]["count"] == 5
-    assert needs_attention["mismatch"]["by_field"] == {
-        "room": {"count": 4, "example_action_id": str(newest)},
-        "date": {"count": 1, "example_action_id": str(newest)},
+    by_field = needs_attention["mismatch"]["by_field"]
+    assert {field: (entry["count"], entry["example_action_id"]) for field, entry in by_field.items()} == {
+        "room": (4, str(newest)),
+        "date": (1, str(newest)),
     }
     assert "by_field" not in needs_attention["missing"]
+
+
+BOOKING_CHECK = {"table": "bookings", "fields_to_compare": {"room": "room", "start_time": "start_time"},
+                 "expected": None}
+DAY = 86400
+
+
+def checked(db, tool, status, seconds_ago, diff=None):
+    """An action from action.postgres comparing room and start_time, final, with that diff."""
+    evidence = {"diff": diff} if diff else None
+    action_id = seed(db, tool, status, evidence=evidence, seconds_ago=seconds_ago)
+    db.execute("UPDATE verilays_actions SET \"check\" = %s WHERE action_id = %s",
+               (psycopg.types.json.Jsonb(BOOKING_CHECK), action_id))
+    return action_id
+
+
+def failing_since_at(db, action_id):
+    return db.execute("SELECT created_at FROM verilays_actions WHERE action_id = %s",
+                      (action_id,)).fetchone()["created_at"].isoformat()
+
+
+def by_field(since=None):
+    return summary(DSN, since=since)["create_booking"]["needs_attention"]["mismatch"]["by_field"]
+
+
+ROOM = {"room": {"expected": 4, "got": 5}}
+START = {"start_time": {"expected": "10:00", "got": "11:00:00"}}
+
+
+def test_failing_since_restarts_after_the_field_matched_again(db):
+    checked(db, "create_booking", "mismatch", 7 * DAY, ROOM)
+    checked(db, "create_booking", "verified", DAY)
+    today = checked(db, "create_booking", "mismatch", 3600, ROOM)
+    checked(db, "create_booking", "mismatch", PAST_DEADLINE, ROOM)
+
+    assert by_field()["room"]["failing_since_at"] == failing_since_at(db, today)
+    assert by_field()["room"]["failing_since"] == "1h ago"
+
+
+def test_failing_since_is_per_field_while_another_field_keeps_failing(db):
+    week = checked(db, "create_booking", "mismatch", 7 * DAY, START)
+    checked(db, "create_booking", "mismatch", 2 * DAY, {**START, **ROOM})
+    checked(db, "create_booking", "mismatch", DAY, START)  # room matched here
+    room_broke = checked(db, "create_booking", "mismatch", 3600, {**START, **ROOM})
+
+    fields = by_field()
+
+    assert fields["start_time"]["failing_since_at"] == failing_since_at(db, week)
+    assert fields["room"]["failing_since_at"] == failing_since_at(db, room_broke)
+
+
+def test_failing_since_of_a_field_that_never_matched_is_its_first_failure(db):
+    checked(db, "create_booking", "missing", 3 * DAY)  # compared nothing: not a match
+    first = checked(db, "create_booking", "mismatch", 2 * DAY, ROOM)
+    checked(db, "create_booking", "mismatch", DAY, ROOM)
+
+    assert by_field()["room"]["failing_since_at"] == failing_since_at(db, first)
+
+
+def test_failing_since_looks_back_beyond_since(db):
+    first = checked(db, "create_booking", "mismatch", 7 * DAY, ROOM)
+    checked(db, "create_booking", "mismatch", 1800, ROOM)
+
+    assert by_field(since="1h")["room"]["failing_since_at"] == failing_since_at(db, first)
+
+
+def test_failing_since_is_none_once_the_field_matched_after_its_last_failure(db):
+    checked(db, "create_booking", "mismatch", 2 * DAY, ROOM)
+    checked(db, "create_booking", "verified", DAY)
+
+    assert by_field()["room"]["failing_since"] is None
 
 
 def test_summary_says_which_systems_checked_each_tool(db):
