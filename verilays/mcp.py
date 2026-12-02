@@ -29,7 +29,9 @@ LIST_ACTIONS_DESCRIPTION = (
     " progress. With include_pending they come back with final: false. truncated is true when more"
     " rows matched than limit; there is no paging, so narrow the filters instead. When you show these"
     " actions to the user, include each one's reason and run_id (the trace id, to find the run in"
-    " Langfuse), and its span_id (the tool call in that trace) when it isn't null."
+    " Langfuse), and its span_id (the tool call in that trace) when it isn't null. checker_version is"
+    " the version of Verilays that produced the verdict, so it can be re-audited against the rules"
+    " that made it."
 )
 
 SUMMARY_DESCRIPTION = (
@@ -245,6 +247,7 @@ def _shape(row):
         "tool": row["action_type"],
         "status": row["status"],
         "final": row["final"],
+        "checker_version": row["checker_version"],
         "reason": attention_line(row),
         "diff": evidence.get("diff"),
         "params": row["params"],

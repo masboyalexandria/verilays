@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS verilays_actions (
     status text NOT NULL,
     evidence jsonb,
     "check" jsonb,
+    checker_version text,
     duplicate_of uuid,
     attempts int NOT NULL DEFAULT 0,
     next_check_at timestamptz,
@@ -37,6 +38,11 @@ CREATE_INDEX = """
 CREATE INDEX IF NOT EXISTS verilays_actions_type_created ON verilays_actions (action_type, created_at)
 """
 
+# Stores created before checker_version existed get the column; verdicts already stored keep NULL.
+ADD_CHECKER_VERSION = """
+ALTER TABLE verilays_actions ADD COLUMN IF NOT EXISTS checker_version text
+"""
+
 # Non-JSON values (dates, Decimals, ...) are stored as their str().
 _jsonb = partial(Jsonb, dumps=partial(json.dumps, default=str))
 
@@ -46,6 +52,7 @@ def create_table(dsn):
         with psycopg.connect(dsn) as conn:
             conn.execute(CREATE_TABLE)
             conn.execute(CREATE_INDEX)
+            conn.execute(ADD_CHECKER_VERSION)
     except Exception as e:
         log.warning("failed to create verilays tables: %s", e)
 

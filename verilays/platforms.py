@@ -42,6 +42,8 @@ def describe(status, evidence):
             lines.append("The row still exists, but the tool should have deleted it")
         elif name == "changed_after_verify":
             pass  # the ambiguous sentence already says it
+        elif name == "checker_version":
+            lines.append(f"Checked by verilays {value}")
         elif name == "rows" and value == ">1":
             lines.append("More than one row matches")
         else:

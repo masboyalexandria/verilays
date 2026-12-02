@@ -34,6 +34,8 @@ def explain(row):
     # describe()'s first line is the status sentence, already said above.
     evidence_lines = describe(row["status"], row["evidence"]).split("\n")[1:]
     lines.extend(evidence_lines)
+    if row["checker_version"]:
+        lines.append(f"Checked by verilays {row['checker_version']}")
     if row["error"]:
         lines.append(f"The check's last error: {row['error']}")
 
@@ -58,6 +60,7 @@ def payload(row):
         "tool_name": row["action_type"],
         "system": row["system"],
         "status": row["status"],
+        "checker_version": row["checker_version"],
         "evidence": row["evidence"],
         "error": row["error"],
         "params": row["params"],

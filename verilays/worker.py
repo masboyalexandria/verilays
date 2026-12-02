@@ -8,7 +8,7 @@ from psycopg.rows import dict_row
 
 import verilays
 from verilays import webhook
-from verilays.checks import CheckResult, ConfigError, DatabaseDown
+from verilays.checks import CHECKER_VERSION, CheckResult, ConfigError, DatabaseDown
 from verilays.platforms import PLATFORMS
 from verilays.systems import SYSTEMS
 from verilays.systems.postgres import PostgresCheck
@@ -127,6 +127,7 @@ def _check_row(conn, row, now, connections, platforms=()):
     error = row["error"]
     evidence = row["evidence"]
     duplicate_of = row["duplicate_of"]
+    checker_version = row["checker_version"]
     if row["attempts"] == 0:
         duplicate_of = _find_earlier_duplicate(conn, row)
     try:
@@ -147,11 +148,14 @@ def _check_row(conn, row, now, connections, platforms=()):
     except Exception as e:
         # We never found out, so this is expired, not missing: don't blame the agent.
         status = "expired" if past_deadline else row["status"]
+        if past_deadline:
+            checker_version = CHECKER_VERSION  # this worker produced the expired verdict
         error = repr(e)
         log.warning("action %s/%s check raised → %s (attempt %d)",
                     row["action_id"], row["action_type"], status, attempt, exc_info=True)
     else:
         evidence = res.evidence
+        checker_version = res.checker_version
         status = _next_status(row["status"], res.status, past_deadline)
         # exists=False: a row the tool should have deleted and that outlived the deadline is wrong, not missing.
         if status == "missing" and res.evidence.get("still_exists"):
@@ -165,17 +169,19 @@ def _check_row(conn, row, now, connections, platforms=()):
                  res.evidence)
 
     conn.execute(
-        "UPDATE verilays_actions SET status = %s, error = %s, evidence = %s, duplicate_of = %s,"
+        "UPDATE verilays_actions SET status = %s, error = %s, evidence = %s, checker_version = %s, duplicate_of = %s,"
         " attempts = %s, updated_at = %s WHERE action_id = %s",
-        (status, error, _jsonb(evidence) if evidence is not None else None, duplicate_of, attempt,
+        (status, error, _jsonb(evidence) if evidence is not None else None, checker_version, duplicate_of, attempt,
          now, row["action_id"]),
     )
 
     # Only on a change: a verified row is rechecked every pass until its deadline.
     # No run_id: the tool ran outside a trace, so there's nothing to attach the verdict to.
     if status != row["status"] and status in SCORED_STATUSES and row["run_id"]:
+        # Platforms get the version with the evidence; the stored evidence stays what the check found.
+        sent_evidence = {**(evidence or {}), "checker_version": checker_version}
         for platform in platforms:
-            _send_verdict(platform, row, status, evidence)
+            _send_verdict(platform, row, status, sent_evidence)
 
 
 def _notify(conn, now, url):

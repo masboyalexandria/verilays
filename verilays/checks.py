@@ -1,10 +1,19 @@
 from dataclasses import dataclass, field
+from importlib.metadata import PackageNotFoundError, version
+
+try:
+    CHECKER_VERSION = version("verilays")
+except PackageNotFoundError:  # a source tree that was never installed
+    CHECKER_VERSION = "unknown"
 
 
 @dataclass(frozen=True)
 class CheckResult:
     status: str
     evidence: dict = field(default_factory=dict)
+    # The verilays version that produced this verdict, so it can be re-audited
+    # against the exact rules that made it.
+    checker_version: str = CHECKER_VERSION
 
     @classmethod
     def verified(cls, **evidence):

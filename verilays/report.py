@@ -70,6 +70,8 @@ def attention_line(row):
     if row["duplicate_of"] is not None:
         first_id = str(row["duplicate_of"])[:8]
         reasons.append(f"duplicate of {first_id}, {int(row['seconds_after'])}s later")
+    if row.get("checker_version"):
+        reasons.append(f"checked by verilays {row['checker_version']}")
 
     label = status if status in NEEDS_ATTENTION else "duplicate"
     params = " ".join(f"{name}={value}" for name, value in row["params"].items())
