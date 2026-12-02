@@ -1,9 +1,13 @@
+import datetime
+
 import psycopg
 from psycopg.rows import dict_row
 
 # Column order of the count table; a status not listed here goes at the end.
-STATUS_ORDER = ["verified", "pending", "mismatch", "missing", "failed", "expired", "check_error",
-                "ambiguous"]
+# verified_late gets its own column next to verified: the write checked out, just after
+# the deadline, so it is neither a plain verified nor a failure.
+STATUS_ORDER = ["verified", "verified_late", "pending", "mismatch", "missing", "failed", "expired",
+                "check_error", "ambiguous"]
 NEEDS_ATTENTION = ["mismatch", "missing", "failed", "expired", "check_error", "ambiguous"]
 
 
@@ -61,6 +65,9 @@ def attention_line(row):
         reasons.append("changed after verified: no longer found")
     elif status == "missing":
         reasons.append(f"not found after {row['deadline_at'] - row['created_at']}")
+    elif status == "verified_late":
+        late_by = datetime.timedelta(seconds=int(evidence.get("late_by_seconds", 0)))
+        reasons.append(f"first seen {late_by} after the deadline")
     elif status == "expired":
         reasons.append(f"no check succeeded: {row['error']}")
     elif status in ("failed", "check_error"):
@@ -73,7 +80,8 @@ def attention_line(row):
     if row.get("checker_version"):
         reasons.append(f"checked by verilays {row['checker_version']}")
 
-    label = status if status in NEEDS_ATTENTION else "duplicate"
+    # A duplicate that needs no attention is labelled by that, not by its (good) status.
+    label = status if status in NEEDS_ATTENTION or row["duplicate_of"] is None else "duplicate"
     params = " ".join(f"{name}={value}" for name, value in row["params"].items())
     short_id = str(row["action_id"])[:8]
     return f"{short_id}  {label:<11}  {params}  {'; '.join(reasons)}"

@@ -10,7 +10,7 @@ from tests.test_report import report, seed
 from verilays.cli import main
 from verilays.mcp import connect_read_only, list_actions, summary
 
-PAST_DEADLINE = 120  # seed's deadline is a minute after the action
+PAST_DEADLINE = 180  # seed's deadline is a minute after the action; its late window ends a minute after that
 
 
 def statuses(result):
@@ -19,7 +19,7 @@ def statuses(result):
 
 def test_default_returns_final_failures_and_verified_duplicates_but_not_plain_verified(db):
     seed(db, "create_booking", "verified", params={"room": 1}, seconds_ago=PAST_DEADLINE)
-    seed(db, "create_booking", "missing")
+    seed(db, "create_booking", "missing", seconds_ago=PAST_DEADLINE)
     seed(db, "create_booking", "failed", error="RuntimeError('api down')")
     seed(db, "create_booking", "expired", error="ConnectionError('crm is down')")
     seed(db, "create_booking", "ambiguous", evidence={"changed_after_verify": True})
@@ -66,7 +66,7 @@ def test_an_action_has_the_reason_from_the_report_and_no_internal_columns(db, mo
 
 def test_newest_first_capped_at_50_with_truncated_set(db):
     for room in range(51):
-        seed(db, "create_booking", "missing", params={"room": room})
+        seed(db, "create_booking", "missing", params={"room": room}, seconds_ago=PAST_DEADLINE)
 
     result = list_actions(DSN)
 
@@ -83,8 +83,8 @@ def test_status_replaces_the_needs_attention_default(db):
 
 
 def test_tool_keeps_only_that_tools_actions(db):
-    seed(db, "create_booking", "missing")
-    seed(db, "cancel_booking", "missing")
+    seed(db, "create_booking", "missing", seconds_ago=PAST_DEADLINE)
+    seed(db, "cancel_booking", "missing", seconds_ago=PAST_DEADLINE)
 
     [action] = list_actions(DSN, tool="cancel_booking")["actions"]
 
@@ -93,8 +93,8 @@ def test_tool_keeps_only_that_tools_actions(db):
 
 def test_run_id_returns_the_whole_run_verified_included(db):
     seed(db, "create_booking", "verified", run_id="trace-1", seconds_ago=PAST_DEADLINE)
-    seed(db, "create_booking", "missing", run_id="trace-1")
-    seed(db, "create_booking", "missing", run_id="trace-2")
+    seed(db, "create_booking", "missing", run_id="trace-1", seconds_ago=PAST_DEADLINE)
+    seed(db, "create_booking", "missing", run_id="trace-2", seconds_ago=PAST_DEADLINE)
 
     result = list_actions(DSN, run_id="trace-1")
 
@@ -104,7 +104,7 @@ def test_run_id_returns_the_whole_run_verified_included(db):
 
 def test_status_narrows_a_run(db):
     seed(db, "create_booking", "verified", run_id="trace-1", seconds_ago=PAST_DEADLINE)
-    seed(db, "create_booking", "missing", run_id="trace-1")
+    seed(db, "create_booking", "missing", run_id="trace-1", seconds_ago=PAST_DEADLINE)
 
     assert statuses(list_actions(DSN, run_id="trace-1", status=["missing"])) == ["missing"]
 
@@ -112,7 +112,7 @@ def test_status_narrows_a_run(db):
 @pytest.mark.parametrize("since", ["1h", (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()])
 def test_since_takes_a_duration_or_an_iso_timestamp(db, since):
     seed(db, "create_booking", "missing", params={"room": 1}, seconds_ago=2 * 3600)
-    seed(db, "create_booking", "missing", params={"room": 2})
+    seed(db, "create_booking", "missing", params={"room": 2}, seconds_ago=PAST_DEADLINE)
 
     [action] = list_actions(DSN, since=since)["actions"]
 
@@ -136,7 +136,7 @@ def test_include_pending_returns_a_mismatch_before_its_deadline_as_not_final(db)
 @pytest.mark.parametrize("rows, truncated", [(3, False), (4, True)])
 def test_truncated_only_when_more_rows_matched_than_limit(db, rows, truncated):
     for room in range(rows):
-        seed(db, "create_booking", "missing", params={"room": room})
+        seed(db, "create_booking", "missing", params={"room": room}, seconds_ago=PAST_DEADLINE)
 
     result = list_actions(DSN, limit=3)
 
@@ -156,11 +156,12 @@ def test_summary_puts_each_action_in_one_place(db):
     seed(db, "create_booking", "mismatch", seconds_ago=PAST_DEADLINE, evidence={"diff": {}})
     seed(db, "create_booking", "mismatch", evidence={"diff": {}})  # before its deadline
     seed(db, "create_booking", "pending")
-    seed(db, "send_email", "missing")
+    seed(db, "send_email", "missing", seconds_ago=PAST_DEADLINE)
 
     tools = summary(DSN)
 
     assert tools["create_booking"]["verified"] == 2
+    assert tools["create_booking"]["verified_late"] == 0
     assert tools["create_booking"]["needs_attention"]["mismatch"]["count"] == 1
     assert tools["create_booking"]["still_checking"] == {"mismatch": 1, "pending": 1}
     assert tools["send_email"]["needs_attention"]["missing"]["count"] == 1
@@ -171,7 +172,7 @@ def test_summary_puts_each_action_in_one_place(db):
 def test_summary_needs_attention_counts_equal_what_list_actions_returns(db):
     seed(db, "create_booking", "mismatch", seconds_ago=PAST_DEADLINE, evidence={"diff": {}})
     seed(db, "create_booking", "mismatch", evidence={"diff": {}})  # before its deadline
-    seed(db, "create_booking", "missing")
+    seed(db, "create_booking", "missing", seconds_ago=PAST_DEADLINE)
     seed(db, "create_booking", "failed", error="RuntimeError('api down')")
     seed(db, "send_email", "expired", error="ConnectionError('smtp is down')")
 
@@ -185,13 +186,14 @@ def test_summary_of_only_pending_actions_is_not_empty(db):
     seed(db, "create_booking", "verified")  # before its deadline
 
     assert summary(DSN) == {"create_booking": {
-        "needs_attention": {}, "verified": 0, "still_checking": {"pending": 1, "verified": 1},
+        "needs_attention": {}, "verified": 0, "verified_late": 0,
+        "still_checking": {"pending": 1, "verified": 1},
         "systems": ["postgres"]}}
 
 
 def test_summary_since_leaves_an_older_action_out(db):
     seed(db, "create_booking", "missing", seconds_ago=2 * 3600)
-    seed(db, "create_booking", "missing")
+    seed(db, "create_booking", "missing", seconds_ago=PAST_DEADLINE)
 
     assert summary(DSN, since="1h")["create_booking"]["needs_attention"]["missing"]["count"] == 1
 
@@ -216,7 +218,7 @@ def test_summary_groups_a_status_by_the_fields_that_differed(db):
                   evidence={"diff": {**room, **date}})
     seed(db, "create_booking", "mismatch", seconds_ago=PAST_DEADLINE, evidence={"diff": "not an object"})
     seed(db, "create_booking", "mismatch", evidence={"diff": room})  # before its deadline: not counted
-    seed(db, "create_booking", "missing")
+    seed(db, "create_booking", "missing", seconds_ago=PAST_DEADLINE)
     seed(db, "create_booking", "verified", seconds_ago=PAST_DEADLINE, evidence={"diff": room})
 
     needs_attention = summary(DSN)["create_booking"]["needs_attention"]

@@ -9,10 +9,14 @@ from verilays.report import NEEDS_ATTENTION, attention_line
 LIMIT = 50
 MAX_LIMIT = 500
 
-# A final verdict can't change any more. missing, ambiguous, expired and failed are final when set.
-# mismatch and verified are final once the deadline passes; before it, a later check can still flip them.
-FINAL = ("(a.status IN ('missing', 'ambiguous', 'expired', 'failed')"
-         " OR (a.status IN ('mismatch', 'verified') AND a.deadline_at <= now()))")
+# A final verdict can't change any more. verified_late, ambiguous, expired and failed are final when set.
+# verified is final once the deadline passes. missing and mismatch are final once the late deadline
+# passes (as long again after the deadline as the action had before it); before that, a later check
+# can still find the write and make it verified_late.
+FINAL = ("(a.status IN ('verified_late', 'ambiguous', 'expired', 'failed')"
+         " OR (a.status = 'verified' AND a.deadline_at <= now())"
+         " OR (a.status IN ('missing', 'mismatch')"
+         "     AND a.deadline_at + (a.deadline_at - a.created_at) <= now()))")
 
 LIST_ACTIONS_DESCRIPTION = (
     "Actions recorded by Verilays, newest first. With no filters it returns the actions that need"
@@ -24,7 +28,8 @@ LIST_ACTIONS_DESCRIPTION = (
     " actions), run_id (only that run's actions, every status, so a run's verified actions come back too;"
     " status still narrows it), since (a duration like \"10m\" or \"1h\", or an ISO timestamp such as"
     " \"2026-12-01T09:00:00Z\"), limit (default 50, at most 500). Only final verdicts are returned"
-    " unless include_pending is true: pending actions, and mismatch or verified before their deadline,"
+    " unless include_pending is true: pending actions, mismatch or verified before their deadline, and"
+    " missing or mismatch inside the late window after it (they can still turn verified_late),"
     " can still change, so they are left out by default and an empty list doesn't mean nothing is in"
     " progress. With include_pending they come back with final: false. truncated is true when more"
     " rows matched than limit; there is no paging, so narrow the filters instead. When you show these"
@@ -39,9 +44,10 @@ SUMMARY_DESCRIPTION = (
     " {\"count\": 2, \"oldest\": \"2d 7h ago\"}, \"mismatch\": {\"count\": 5, \"oldest\": \"40m ago\","
     " \"by_field\": {\"room\": {\"count\": 5, \"failing_since\": \"40m ago\","
     " \"failing_since_at\": \"2026-12-01T09:20:00+00:00\", \"example_action_id\": \"...\"}}}}, \"previous_window\":"
-    " {\"mismatch\": 0}, \"verified\": 40, \"still_checking\": {\"pending\": 1, \"mismatch\": 1},"
-    " \"systems\": [\"postgres\"]}}. Every action is counted once, in needs_attention, verified or"
-    " still_checking."
+    " {\"mismatch\": 0}, \"verified\": 40, \"verified_late\": 2,"
+    " \"still_checking\": {\"pending\": 1, \"mismatch\": 1},"
+    " \"systems\": [\"postgres\"]}}. Every action is counted once, in needs_attention, verified,"
+    " verified_late or still_checking."
     " needs_attention: final verdicts that went wrong, by status; each count equals what list_actions"
     " returns with that status and tool and the same since. oldest is how long ago the oldest of a status"
     " was recorded: hours or days means it has been stuck, minutes means a new problem. by_field, on a"
@@ -54,10 +60,14 @@ SUMMARY_DESCRIPTION = (
     " moment as a timestamp; quote that one later, since \"40m ago\" goes stale."
     " previous_window, only with since: the needs_attention counts of the window just before, as long as"
     " this one (for \"1h\", the hour before that)."
-    " verified: final verdicts that checked out."
-    " still_checking: actions whose verdict can still change, by status (pending, check_error, and"
-    " mismatch or verified before their deadline); a mismatch here may still turn verified, so it isn't"
-    " broken yet."
+    " verified: final verdicts that checked out by their deadline."
+    " verified_late: final verdicts that checked out after their deadline, inside the late window"
+    " (as long again after the deadline as the action had before it). The write landed, just slowly:"
+    " not a failure, and counted apart from verified so a slow tool shows up as slow."
+    " still_checking: actions whose verdict can still change, by status (pending, check_error,"
+    " mismatch or verified before their deadline, and missing or mismatch inside their late window);"
+    " a mismatch here may still turn verified, and a missing or mismatch in its late window may still"
+    " turn verified_late, so neither is broken yet."
     " systems: where the tool's actions were checked (postgres, google_calendar, or a custom check's"
     " system name)."
     " When you report to the user: lead with each tool's needs_attention and compare it with"
@@ -126,8 +136,9 @@ def list_actions(dsn, status=None, tool=None, run_id=None, since=None, include_p
 
 def summary(dsn, since=None):
     """{tool: {"needs_attention": {status: {"count", "oldest", "by_field"?}}, "verified": n,
-    "still_checking": {status: n}, "systems": [...], "previous_window"?: {status: n}}}, each action
-    counted once. by_field is there only for diffs; previous_window only with since."""
+    "verified_late": n, "still_checking": {status: n}, "systems": [...],
+    "previous_window"?: {status: n}}}, each action counted once. by_field is there only for
+    diffs; previous_window only with since."""
     if since is None:
         where, current, values = "TRUE", "TRUE", {}
     else:
@@ -154,7 +165,8 @@ def summary(dsn, since=None):
         field_rows = conn.execute(
             "WITH outcomes AS ("
             "  SELECT a.action_type AS tool, a.status, f.field, a.created_at,"
-            "   a.status <> 'verified' AND jsonb_typeof(a.evidence->'diff') = 'object'"
+            "   a.status NOT IN ('verified', 'verified_late')"
+            "    AND jsonb_typeof(a.evidence->'diff') = 'object'"
             "    AND a.evidence->'diff' ? f.field AS failed"
             "  FROM verilays_actions a, jsonb_object_keys("
             "   coalesce(a.\"check\"->'fields_to_compare', '{}')"
@@ -163,10 +175,10 @@ def summary(dsn, since=None):
             "  ) AS f(field)"
             f"  WHERE {FINAL}"
             "),"
-            # Only verified and mismatch compared the fields; a missing action compared nothing.
+            # Only verified, verified_late and mismatch compared the fields; a missing action compared nothing.
             " last_match AS ("
             "  SELECT tool, field, max(created_at) AS at FROM outcomes"
-            "  WHERE NOT failed AND status IN ('verified', 'mismatch') GROUP BY tool, field"
+            "  WHERE NOT failed AND status IN ('verified', 'verified_late', 'mismatch') GROUP BY tool, field"
             "),"
             " failing_since AS ("
             "  SELECT o.tool, o.field, min(o.created_at) AS at FROM outcomes o"
@@ -178,7 +190,7 @@ def summary(dsn, since=None):
             " min(s.at) AS failing_since_at, now() - min(s.at) AS failing_since_age"
             " FROM verilays_actions a CROSS JOIN jsonb_object_keys(a.evidence->'diff') AS f(field)"
             " LEFT JOIN failing_since s ON s.tool = a.action_type AND s.field = f.field"
-            f" WHERE {where} AND {current} AND {FINAL} AND a.status <> 'verified'"
+            f" WHERE {where} AND {current} AND {FINAL} AND a.status NOT IN ('verified', 'verified_late')"
             " AND jsonb_typeof(a.evidence->'diff') = 'object'"
             " GROUP BY a.action_type, a.status, f.field"
             " ORDER BY a.action_type, a.status, f.field",
@@ -189,16 +201,16 @@ def summary(dsn, since=None):
     for row in rows:
         if row["tool"] not in tools:
             tools[row["tool"]] = {"needs_attention": {}, **({"previous_window": {}} if since else {}),
-                                  "verified": 0, "still_checking": {}, "systems": []}
+                                  "verified": 0, "verified_late": 0, "still_checking": {}, "systems": []}
         tool = tools[row["tool"]]
         tool["systems"] = sorted(set(tool["systems"]) | set(row["systems"]))
         if not row["current"]:
-            if row["final"] and row["status"] != "verified":
+            if row["final"] and row["status"] not in ("verified", "verified_late"):
                 tool["previous_window"][row["status"]] = row["n"]
         elif not row["final"]:
             tool["still_checking"][row["status"]] = row["n"]
-        elif row["status"] == "verified":
-            tool["verified"] = row["n"]
+        elif row["status"] in ("verified", "verified_late"):
+            tool[row["status"]] = row["n"]
         else:
             tool["needs_attention"][row["status"]] = {"count": row["n"], "oldest": _ago(row["age"])}
     for row in field_rows:

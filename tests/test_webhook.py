@@ -8,7 +8,7 @@ import pytest
 import verilays
 from verilays.checks import CheckResult
 from verilays.worker import run_once
-from tests.test_worker import SECOND, book_tool, in_trace, only_row
+from tests.test_worker import SECOND, book_tool, in_trace, late_deadline, only_row
 
 
 class WebhookServer(http.server.ThreadingHTTPServer):
@@ -47,15 +47,20 @@ def webhook(monkeypatch):
     server.server_close()
 
 
-def test_missing_is_sent_once_at_the_deadline_with_null_trace_ids(bookings, webhook):
+def test_missing_is_sent_once_when_the_late_window_ends_with_null_trace_ids(bookings, webhook):
     book_tool(writes=False)(room=4, start_time="10:00")  # says {"id": 999}, wrote nothing
     deadline = only_row(bookings)["deadline_at"]
+    late = late_deadline(only_row(bookings))
 
     run_once(now=deadline - SECOND)
     assert webhook.received == []
 
     run_once(now=deadline)
-    run_once(now=deadline + SECOND)
+    assert only_row(bookings)["status"] == "missing"
+    assert webhook.received == []  # not final yet: the late window could still find the write
+
+    run_once(now=late)
+    run_once(now=late + SECOND)
 
     [body] = webhook.received
     assert body["status"] == "missing"
@@ -72,27 +77,47 @@ def test_action_in_a_trace_sends_its_trace_and_span(bookings, webhook):
     book_tool(writes=False)(room=4, start_time="10:00")
     in_trace(bookings)
 
-    run_once(now=only_row(bookings)["deadline_at"])
+    run_once(now=late_deadline(only_row(bookings)))
 
     [body] = webhook.received
     assert body["run_id"] == "a" * 32
     assert body["span_id"] == "b" * 16
 
 
-def test_mismatch_is_sent_only_once_its_deadline_passes(bookings, webhook):
+def test_mismatch_is_sent_only_once_its_late_window_passes(bookings, webhook):
     book_tool()(room=4, start_time="10:00")
     bookings.execute("UPDATE bookings SET room = 9")
     deadline = only_row(bookings)["deadline_at"]
+    late = late_deadline(only_row(bookings))
 
     run_once(now=deadline - 30 * SECOND)
     assert only_row(bookings)["status"] == "mismatch"
     assert webhook.received == []
 
     run_once(now=deadline)
-    run_once(now=deadline + SECOND)
+    assert webhook.received == []  # the late window could still see the write corrected
+
+    run_once(now=late)
+    run_once(now=late + SECOND)
 
     assert webhook.statuses() == ["mismatch"]
     assert webhook.received[0]["evidence"]["diff"] == {"room": {"expected": 4, "got": "9"}}
+
+
+def test_a_write_found_in_the_late_window_is_never_sent(bookings, webhook):
+    book_tool(writes=False)(room=4, start_time="10:00")
+    deadline = only_row(bookings)["deadline_at"]
+    late = late_deadline(only_row(bookings))
+
+    run_once(now=deadline)
+    assert only_row(bookings)["status"] == "missing"
+
+    bookings.execute("INSERT INTO bookings (id, room, start_time) VALUES (999, 4, '10:00')")
+    run_once(now=deadline + 30 * SECOND)
+    run_once(now=late + SECOND)
+
+    assert only_row(bookings)["status"] == "verified_late"
+    assert webhook.received == []
 
 
 def test_mismatch_fixed_before_the_deadline_is_never_sent(bookings, webhook):
@@ -127,7 +152,7 @@ def test_expired_is_sent(db, webhook):
 
     notify()
 
-    run_once(now=only_row(db)["deadline_at"])
+    run_once(now=late_deadline(only_row(db)))
 
     [body] = webhook.received
     assert body["status"] == "expired"
@@ -136,8 +161,10 @@ def test_expired_is_sent(db, webhook):
 
 def test_verified_is_never_sent(bookings, webhook):
     book_tool()(room=4, start_time="10:00")
+    deadline = only_row(bookings)["deadline_at"]
 
-    run_once(now=only_row(bookings)["deadline_at"] + SECOND)
+    run_once(now=deadline - SECOND)
+    run_once(now=late_deadline(only_row(bookings)) + SECOND)
 
     assert only_row(bookings)["status"] == "verified"
     assert webhook.received == []
@@ -146,10 +173,10 @@ def test_verified_is_never_sent(bookings, webhook):
 def test_down_webhook_is_tried_once_per_pass_and_sent_when_it_is_back(bookings, webhook):
     book_tool(writes=False)(room=1, start_time="10:00")
     book_tool(writes=False)(room=2, start_time="10:00")
-    deadline = max(r["deadline_at"] for r in bookings.execute("SELECT deadline_at FROM verilays_actions"))
+    late = max(late_deadline(r) for r in bookings.execute("SELECT * FROM verilays_actions"))
     webhook.answer = 500
 
-    run_once(now=deadline)
+    run_once(now=late)
 
     # The checks still ran; only the first send was tried.
     statuses = [r["status"] for r in bookings.execute("SELECT status FROM verilays_actions")]
@@ -158,7 +185,7 @@ def test_down_webhook_is_tried_once_per_pass_and_sent_when_it_is_back(bookings, 
 
     webhook.answer = 200
     webhook.received.clear()
-    run_once(now=deadline + SECOND)
+    run_once(now=late + SECOND)
 
     assert webhook.statuses() == ["missing", "missing"]
     notified = [r["notified"] for r in bookings.execute("SELECT notified FROM verilays_actions")]

@@ -75,7 +75,10 @@ Rules:
 - Every action runs its full schedule; `verified` keeps being rechecked so overwrites are caught.
 - `verified → mismatch | not_found` ⇒ `ambiguous` (`changed_after_verify`).
 - Otherwise the latest conclusive check wins (`mismatch` at 10m, correct at 1h ⇒ `verified`).
-- At the deadline the status freezes.
+- At the deadline the status freezes, except `missing` and `mismatch`: they keep being checked
+  through a late window (as long again after the deadline as the action had before it), and a
+  correct write first seen in that window is `verified_late`, with `late_by_seconds` in the
+  evidence. `verified_late` is its own column in the per-tool numbers, not a failure.
 
 ## Duplicates
 

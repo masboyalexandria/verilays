@@ -27,7 +27,15 @@ def _verify_from_check(row, connections):
 
 
 # Verdicts on the agent. pending and check_error aren't; failed is written by the SDK and never checked.
-SCORED_STATUSES = {"verified", "mismatch", "missing", "ambiguous", "expired"}
+SCORED_STATUSES = {"verified", "verified_late", "mismatch", "missing", "ambiguous", "expired"}
+
+
+def _late_deadline(row):
+    """When checking stops for a missing or mismatch action: as long again after the deadline
+    as the action had before it (twice the deadline, from creation). A correct write found
+    by then is verified_late instead of missing, so a slow queue doesn't read as a lost write.
+    """
+    return row["deadline_at"] + (row["deadline_at"] - row["created_at"])
 
 
 def _open_platforms():
@@ -63,14 +71,19 @@ BATCH_SIZE = 100
 
 
 def run_once(now=None):
-    """Check every pending action, and every mismatch or verified before its deadline_at, once per pass,
+    """Check every pending action, every verified before its deadline_at, and every missing or
+    mismatch before its late deadline (see _late_deadline), once per pass,
     in batches of BATCH_SIZE, one transaction per batch.
 
     Found → verified or mismatch. Not found → stays pending until deadline_at, then missing.
-    A mismatch before deadline_at is checked again, so a later correct check makes it verified.
+    A mismatch is checked again until its late deadline, so a later correct check makes it
+    verified, or verified_late when the correct write only shows up after deadline_at.
+    A missing action is also checked again until its late deadline: a write that lands late
+    but correct becomes verified_late (with the seconds it was first seen after the deadline),
+    and only a write still absent then stays missing for good.
     A verified before deadline_at is checked again; if it no longer checks out, someone else
     changed it after the agent's write, so it becomes ambiguous (final), never a failure.
-    A check that raises keeps the row's status until deadline_at, then expired.
+    A check that raises keeps the row's status until its late deadline, then expired.
     With VERILAYS_WEBHOOK_URL set, every final failure is then sent there once (see _notify).
     """
     # A row that stays pending must not come back in this pass, so each batch starts after the last one.
@@ -90,10 +103,13 @@ def run_once(now=None):
                 with conn.transaction():
                     rows = conn.execute(
                         "SELECT * FROM verilays_actions"
-                        " WHERE (status = 'pending' OR (status IN ('mismatch', 'verified') AND deadline_at > %s))"
+                        " WHERE (status = 'pending'"
+                        " OR (status = 'verified' AND deadline_at > %s)"
+                        " OR (status IN ('missing', 'mismatch')"
+                        "     AND deadline_at + (deadline_at - created_at) > %s))"
                         " AND (created_at, action_id) > (%s, %s)"
                         " ORDER BY created_at, action_id LIMIT %s FOR UPDATE SKIP LOCKED",
-                        (now, *after, BATCH_SIZE),
+                        (now, now, *after, BATCH_SIZE),
                     ).fetchall()
                     # shortcut: one query per row; batch per table (WHERE id = ANY(...))
                     # when pending rows reach the thousands.
@@ -147,8 +163,11 @@ def _check_row(conn, row, now, connections, platforms=()):
                     row["action_id"], row["action_type"], status, e)
     except Exception as e:
         # We never found out, so this is expired, not missing: don't blame the agent.
-        status = "expired" if past_deadline else row["status"]
-        if past_deadline:
+        # Inside the late window the row keeps its status, so a check that recovers
+        # can still find the late write; only past the late deadline is it expired.
+        past_late_deadline = now >= _late_deadline(row)
+        status = "expired" if past_late_deadline else row["status"]
+        if past_late_deadline:
             checker_version = CHECKER_VERSION  # this worker produced the expired verdict
         error = repr(e)
         log.warning("action %s/%s check raised → %s (attempt %d)",
@@ -163,6 +182,12 @@ def _check_row(conn, row, now, connections, platforms=()):
 
         if status == "ambiguous":
             evidence = {**res.evidence, "changed_after_verify": True}
+
+        if status == "verified_late":
+            # When the write was first seen, as seconds after the deadline: the row's
+            # updated_at is the same moment, but the gap is what a reader asks for.
+            evidence = {**res.evidence,
+                        "late_by_seconds": int((now - row["deadline_at"]).total_seconds())}
 
         log.info("action %s/%s → %s (check %s, attempt %d) evidence=%s",
                  row["action_id"], row["action_type"], status, res.status, attempt,
@@ -187,8 +212,8 @@ def _check_row(conn, row, now, connections, platforms=()):
 def _notify(conn, now, url):
     """Send every final failure not sent yet to the webhook, and mark it notified.
 
-    missing, ambiguous and expired are final when set. A mismatch is final once its deadline
-    passes, because before that a later check can still make it verified.
+    ambiguous and expired are final when set. missing and mismatch are final once the late
+    deadline passes, because before that a later check can still make them verified_late.
     Stops at the first failed send: the rest stay unnotified and are tried next pass,
     so a down webhook costs one timeout per pass, not one per failure.
     """
@@ -197,7 +222,9 @@ def _notify(conn, now, url):
             rows = conn.execute(
                 "SELECT * FROM verilays_actions"
                 " WHERE NOT notified"
-                " AND (status IN ('missing', 'ambiguous', 'expired') OR (status = 'mismatch' AND deadline_at <= %s))"
+                " AND (status IN ('ambiguous', 'expired')"
+                " OR (status IN ('missing', 'mismatch')"
+                "     AND deadline_at + (deadline_at - created_at) <= %s))"
                 " ORDER BY created_at, action_id LIMIT %s FOR UPDATE SKIP LOCKED",
                 (now, BATCH_SIZE),
             ).fetchall()
@@ -227,9 +254,14 @@ def _next_status(old_status, checked_status, past_deadline):
 
     if old_status == "verified" and checked_status != "verified":
         status = "ambiguous"
-    elif checked_status in ("verified", "mismatch"):
-        status = checked_status
+    elif checked_status == "verified":
+        # The write is there with the right values; after the deadline it is late, not lost.
+        # A verified row is only rechecked before its deadline, so it never lands here late.
+        status = "verified_late" if past_deadline else "verified"
+    elif checked_status == "mismatch":
+        status = "mismatch"
     elif checked_status == "not_found" and past_deadline:
+        # missing for now; the row is checked again until its late deadline.
         status = "missing"
 
     return status

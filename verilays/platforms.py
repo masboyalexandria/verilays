@@ -15,11 +15,22 @@ Add it to PLATFORMS below.
 # The first line of a verdict's description: what the status means for the person reading the trace.
 STATUS_SENTENCES = {
     "verified": "Verified: the record is in the system, as the tool reported",
+    "verified_late": "Verified late: the record is in the system, but it was first seen after the deadline",
     "mismatch": "Mismatch: the record in the system doesn't match what the tool was expected to do",
-    "missing": "Missing: we didn't find the record in the system before the deadline",
+    "missing": "Missing: we didn't find the record in the system, even after checking past the deadline",
     "ambiguous": "Ambiguous: the record matched at first, then changed after it was verified",
     "expired": "Expired: the check kept failing until the deadline, so we couldn't tell",
 }
+
+
+def _duration(seconds):
+    """185 → "3 minutes 5 seconds": the two largest units, in words."""
+    seconds = max(int(seconds), 0)
+    hours, seconds = divmod(seconds, 3600)
+    minutes, seconds = divmod(seconds, 60)
+    parts = [f"{n} {unit}" + ("s" if n != 1 else "")
+             for n, unit in ((hours, "hour"), (minutes, "minute"), (seconds, "second")) if n]
+    return " ".join(parts[:2] or ["0 seconds"])
 
 
 def describe(status, evidence):
@@ -38,6 +49,8 @@ def describe(status, evidence):
                 expected = values.get("expected")
                 got = values.get("got")
                 lines.append(f"{field}: expected {expected}, got {got}")
+        elif name == "late_by_seconds":
+            lines.append(f"First seen {_duration(value)} after the deadline")
         elif name == "still_exists":
             lines.append("The row still exists, but the tool should have deleted it")
         elif name == "changed_after_verify":
