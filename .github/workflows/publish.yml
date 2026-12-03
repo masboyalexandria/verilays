@@ -25,9 +25,12 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-qemu-action@v3    # builds arm64 on the amd64 runner
+      - uses: docker/setup-buildx-action@v3
       - uses: docker/build-push-action@v6
         with:
           push: true
+          platforms: linux/amd64,linux/arm64   # Intel/AMD and ARM (Apple Silicon, Graviton)
           # release v0.0.4 → ghcr.io/yinoni/verilays:v0.0.4, and :latest
           tags: |
             ghcr.io/${{ github.repository }}:${{ github.event.release.tag_name }}
