@@ -1,11 +1,14 @@
 <img width="2256" height="382" alt="cover-company_1" src="https://github.com/user-attachments/assets/ae9509c8-b8d8-4608-b3df-6971618f8da5" />
 
-
 # Verilays
 
 An agent's "done" is a self-report. Verilays is an open-source tool that checks your database to see if what the agent claimed actually happened.
 
-[Demo](#demo) · [Use it on your agent](#use-it-on-your-agent) · [Running it on your servers](#running-it-on-your-servers) · [How it works](#how-it-works) · [Statuses](#statuses) · [What's next](#whats-next)
+```
+pip install verilays
+```
+
+[Run it on your servers](#run-it-on-your-servers) · [Use it on your agent](#use-it-on-your-agent) · [How it works](#how-it-works) · [Statuses](#statuses) · [What's next](#whats-next) · [Demo](#demo)
 
 Your agent tells a customer "you're booked for Tuesday at 10:00". The tool returned success, the trace looks fine, and nothing reached the database. Or it landed at 11:00. Or it landed twice. Verilays records what each tool claimed, reads the record back from your own Postgres, and tells you which of these happened.
 
@@ -21,52 +24,68 @@ e54edf4d  missing      room=noop start_time=10:00  not found after 0:00:40
 970b8ac4  failed       room=raises start_time=10:00  RuntimeError('booking API down')
 ```
 
-That's real output from the demo below.
+That's real output from the [demo](#demo).
 
-## Demo
+## Run it on your servers
 
-Needs only Docker. From a clean checkout:
+Two containers: a Postgres for the action store, and the worker. Download the compose file and `.env` into a new folder, so nothing of yours is overwritten:
 
 ```
-docker compose run --build --rm demo
+mkdir verilays && cd verilays
+curl -O https://raw.githubusercontent.com/yinoni/verilays/main/deploy/docker-compose.yml
+curl -o .env https://raw.githubusercontent.com/yinoni/verilays/main/.env.example
 ```
 
-It starts Postgres and runs a booking agent through eight scenarios while the worker checks every 3 seconds. After the 40-second deadline it prints `verilays report`. About a minute in all.
+In `.env`, set `VERILAYS_POSTGRES` to the database your tools write to:
 
-| scenario | what the tool does | outcome |
-|---|---|---|
-| happy path | writes the row | `verified` |
-| silent no-op | returns `{"id": 999}`, writes nothing | `missing` at the deadline |
-| wrong values | saves 11:00 instead of 10:00 | `mismatch`, with the diff |
-| late write | returns the id now, writes the row 15s later | `verified` on a later check |
-| duplicate | the same booking twice | the second is listed as a duplicate |
-| overwritten | writes the row; someone moves it to 12:00 after it was verified | `ambiguous` |
-| tool raises | raises `RuntimeError` | `failed`; the agent gets the same exception |
-| store down | works, but the action store can't be reached | not recorded; a warning is logged |
+```
+VERILAYS_POSTGRES=postgresql://readonly:password@your-db-host:5432/shop
+```
+
+Start it, and check the worker can read the store:
+
+```
+docker compose up -d
+docker compose exec verilays-worker verilays report
+```
+
+The worker runs `ghcr.io/yinoni/verilays:latest`. In production, pin a version, like `:v0.0.5`, in the file. To upgrade: `docker compose pull && docker compose up -d`.
+
+To use a Postgres you already run as the store, drop the `postgres` service and point both the worker and your agent at it. Inside the container, `localhost` is the container itself: a database on the host is `host.docker.internal` (on Linux, also add `extra_hosts: ["host.docker.internal:host-gateway"]` to the worker).
+
+With a custom `verify=` check, the worker needs your code: build your own image on top of this one with your module copied in, and add `--app myagent.tools` to the command.
 
 ## Use it on your agent
 
-**Let your coding agent do it.** Add the skill, then ask Claude Code, Cursor or Codex to add Verilays to your agent. It finds the tools that change something, wraps them, starts the worker, and runs one action through until it comes back `verified`.
+**Let your coding agent do it.** Add the skill, then ask Claude Code, Cursor or Codex to add Verilays to your agent:
 
 ```
 npx skills add yinoni/verilays
 ```
 
-Or by hand:
+Or by hand, with the store and worker [running](#run-it-on-your-servers):
 
-**1. Install it**, and start the action store (Verilays' own table, in a Postgres you run):
+**1. Install it** in your agent:
 
 ```
 pip install verilays
-docker compose up -d postgres        # in this repo; the store is on localhost:55432
 ```
 
-**2. Wrap the tool.** For a tool that inserts into a Postgres table:
+**2. Tell your agent where the store is.** In your agent's environment:
+
+```
+VERILAYS_DSN=postgresql://verilays:verilays@localhost:5433/verilays
+```
+
+Use the server's host instead of `localhost` when the agent runs on another machine.
+
+**3. Wrap the tool.** For a tool that inserts into a Postgres table:
 
 ```python
+import os
 import verilays
 
-verilays.init("postgresql://verilays:verilays@localhost:55432/verilays")
+verilays.init(os.environ["VERILAYS_DSN"])
 
 @verilays.action.postgres(table="orders", lookup_field="id",
                           fields_to_compare=["customer", "amount"], deadline="2m")
@@ -75,33 +94,10 @@ def create_order(customer, amount):
     return {"id": new_id}
 ```
 
-The tool must return a dict holding `lookup_field` (`{"id": 42}`), or take it as an argument (`cancel_order(id)`) when it doesn't return it. Each name in `fields_to_compare` must be both a tool argument and a column. The worker then finds the row `orders.id = 42` and checks that its `customer` and `amount` match what the agent passed.
-
-When a column is named differently from the argument, map it, column first: `fields_to_compare={"customer_id": "customer", "amount_cents": "amount"}`. The same goes for the lookup: `lookup_field={"id": "order_id"}` when the tool returns `{"order_id": 42}`.
-
-The action is recorded under the function's name, `create_order`. If your agent knows the tool by another name, pass it first: `@verilays.action.postgres("place_order", table=...)`.
-
-If your tools write to more than one database, name each one with `db`: `db="crm"` checks the database in `VERILAYS_POSTGRES_CRM` instead of `VERILAYS_POSTGRES`.
-
-`deadline` is how long the write may take to show up: `"10s"`, `"5m"` or `"1h"` (default `"1m"`). Until then, a row that isn't there yet stays `pending` and is checked again, so a late write still ends up `verified`. Set it longer than your slowest write (a queue, a slow API, a webhook). A write that shows up after the deadline but within the late window — as long again after the deadline as the action had before it — is `verified_late`, with how long after the deadline it was first seen, instead of a false `missing`.
-
-For a delete tool, pass `exists=False`: the action is verified once the row is gone, and a row still there at the deadline is a mismatch.
-
-For a value the tool sets that isn't one of its arguments, pass `expected={"status": "cancelled"}`. A field in both `fields_to_compare` and `expected` is checked against `expected`.
-
-A wrong setting, like `lookup_field=5` or `deadline="5 min"`, never breaks your tool: it still runs, isn't checked, and a warning says why (`create_order runs but is not checked: lookup_field must be str | dict, got 5`). The same happens when `fields_to_compare` names an argument the tool doesn't take, such as a typo or a renamed argument.
-
-**3. Run the worker.** It reads the URL of the database to check from `VERILAYS_POSTGRES`:
-
-```
-export VERILAYS_DSN=postgresql://verilays:verilays@localhost:55432/verilays
-VERILAYS_POSTGRES=postgresql://user:pass@localhost:5432/shop verilays worker --every 10
-```
-
 **4. Run your agent, then read the report:**
 
 ```
-verilays report
+docker compose exec verilays-worker verilays report
 ```
 
 ### Using LangGraph?
@@ -120,11 +116,18 @@ The state can be a dict, a `TypedDict`, a dataclass or a Pydantic model. Only th
 
 ### Using Langfuse?
 
-When a tool runs inside a Langfuse trace, its action is linked to that trace and tool call. Install the extra and give the worker your Langfuse keys:
+When a tool runs inside a Langfuse trace, its action is linked to that trace and tool call. Install the extra in your agent:
 
 ```
 pip install "verilays[langfuse]"
-export LANGFUSE_PUBLIC_KEY=pk-lf-... LANGFUSE_SECRET_KEY=sk-lf-... LANGFUSE_BASE_URL=https://cloud.langfuse.com
+```
+
+And give the worker your Langfuse keys in `.env`:
+
+```
+LANGFUSE_PUBLIC_KEY=pk-lf-...
+LANGFUSE_SECRET_KEY=sk-lf-...
+LANGFUSE_BASE_URL=https://cloud.langfuse.com
 ```
 
 Each verdict then shows up in Langfuse as a `verilays` score on the tool call, with a line saying what happened: `Missing: we didn't find the record in the system, even after checking past the deadline`.
@@ -133,10 +136,10 @@ On a `mismatch`, that line includes the real values from your database (`start_t
 
 ### Alerts to a webhook
 
-Give the worker a URL, and it POSTs each failure there as JSON:
+Give the worker a URL in `.env`, and it POSTs each failure there as JSON:
 
 ```
-export VERILAYS_WEBHOOK_URL=https://your-app.example.com/verilays-alerts
+VERILAYS_WEBHOOK_URL=https://your-app.example.com/verilays-alerts
 ```
 
 It sends `missing`, `mismatch`, `ambiguous` and `expired`, once each, only when the status is final. A `missing` or `mismatch` is sent when its late window ends (twice the deadline), since a later check could still find the write and make it `verified_late`. So with a 1 hour deadline, a mismatch alert arrives up to 2 hours after the tool ran.
@@ -184,51 +187,6 @@ Its tool `summary` gives each tool's counts: what needs attention by status, how
 `uvx` reuses the version it installed first. To update to the newest release, run `uvx --refresh --from "verilays[mcp]" verilays mcp` once.
 
 The server runs on your machine over stdio, with no port, and opens the action store read-only. A read-only database user is still a good idea.
-
-### Running it on your servers
-
-In production you run two things: a Postgres for the action store, and the worker container. Copy [`.env.example`](.env.example) to `.env` and fill it in:
-
-```
-VERILAYS_DSN=postgresql://verilays:verilays@postgres:5432/verilays
-VERILAYS_POSTGRES=postgresql://readonly:password@your-db-host:5432/shop
-```
-
-Then a `docker-compose.yml` next to it:
-
-```yaml
-services:
-  postgres:
-    image: postgres:16
-    environment:
-      POSTGRES_USER: verilays
-      POSTGRES_PASSWORD: verilays
-      POSTGRES_DB: verilays
-    volumes: [verilays-store:/var/lib/postgresql/data]
-    healthcheck:
-      test: ["CMD", "pg_isready", "-U", "verilays"]
-      interval: 2s
-
-  verilays-worker:
-    build: https://github.com/yinoni/verilays.git#main
-    command: verilays worker --every 10
-    env_file: .env
-    restart: unless-stopped
-    depends_on:
-      postgres: {condition: service_healthy}
-
-volumes:
-  verilays-store:
-```
-
-```
-docker compose up -d
-docker compose exec verilays-worker verilays report
-```
-
-Your agent calls `verilays.init(...)` with the same store, at an address it can reach (expose `postgres`'s port, or use a Postgres you already run and drop the `postgres` service). Inside the container, `localhost` is the container itself: a database on the host is `host.docker.internal` (on Linux, also add `extra_hosts: ["host.docker.internal:host-gateway"]` to the worker).
-
-With a custom `verify=` check, the worker needs your code: build your own image on top of this one with your module copied in, and add `--app myagent.tools` to the command.
 
 ## How it works
 
@@ -294,6 +252,27 @@ What we plan to build is in the [issues](../../issues): checks for more systems,
 Something Verilays missed, or caught? A system it should check? [Open an issue](../../issues). We read every one.
 
 Want to build one yourself? [CONTRIBUTING.md](CONTRIBUTING.md) shows how, and issues labelled `good first issue` are a good place to start.
+
+## Demo
+
+Needs only Docker. From a clean checkout:
+
+```
+docker compose run --build --rm demo
+```
+
+It starts Postgres and runs a booking agent through eight scenarios while the worker checks every 3 seconds. After the 40-second deadline it prints `verilays report`. About a minute in all.
+
+| scenario | what the tool does | outcome |
+|---|---|---|
+| happy path | writes the row | `verified` |
+| silent no-op | returns `{"id": 999}`, writes nothing | `missing` at the deadline |
+| wrong values | saves 11:00 instead of 10:00 | `mismatch`, with the diff |
+| late write | returns the id now, writes the row 15s later | `verified` on a later check |
+| duplicate | the same booking twice | the second is listed as a duplicate |
+| overwritten | writes the row; someone moves it to 12:00 after it was verified | `ambiguous` |
+| tool raises | raises `RuntimeError` | `failed`; the agent gets the same exception |
+| store down | works, but the action store can't be reached | not recorded; a warning is logged |
 
 ## License
 

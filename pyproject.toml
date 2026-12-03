@@ -1,6 +1,6 @@
 [project]
 name = "verilays"
-version = "0.0.3"
+version = "0.0.5"
 description = "Catch agent actions that report success but didn't happen"
 readme = "README.md"
 license = "Apache-2.0"
