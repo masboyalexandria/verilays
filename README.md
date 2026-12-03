@@ -192,45 +192,27 @@ The server runs on your machine over stdio, with no port, and opens the action s
 
 ### Running it on your servers
 
-In production you run two things: a Postgres for the action store, and the worker container. Copy [`.env.example`](.env.example) to `.env` and fill it in:
+In production you run two things: a Postgres for the action store, and the worker container. Download [`deploy/docker-compose.yml`](deploy/docker-compose.yml) and [`.env.example`](.env.example):
 
 ```
-VERILAYS_DSN=postgresql://verilays:verilays@postgres:5432/verilays
+curl -O https://raw.githubusercontent.com/yinoni/verilays/main/deploy/docker-compose.yml
+curl -o .env https://raw.githubusercontent.com/yinoni/verilays/main/.env.example
+```
+
+In `.env`, set `VERILAYS_POSTGRES` to the database your tools write to:
+
+```
 VERILAYS_POSTGRES=postgresql://readonly:password@your-db-host:5432/shop
 ```
 
-Then a `docker-compose.yml` next to it:
-
-```yaml
-services:
-  postgres:
-    image: postgres:16
-    environment:
-      POSTGRES_USER: verilays
-      POSTGRES_PASSWORD: verilays
-      POSTGRES_DB: verilays
-    ports: ["5433:5432"]   # so your agent can reach the store at localhost:5433
-    volumes: [verilays-store:/var/lib/postgresql/data]
-    healthcheck:
-      test: ["CMD", "pg_isready", "-U", "verilays"]
-      interval: 2s
-
-  verilays-worker:
-    image: ghcr.io/yinoni/verilays:latest   # in production, pin a version: :v0.0.4
-    command: verilays worker --every 10
-    env_file: .env
-    restart: unless-stopped
-    depends_on:
-      postgres: {condition: service_healthy}
-
-volumes:
-  verilays-store:
-```
+Then start it, and check the worker can read the store:
 
 ```
 docker compose up -d
 docker compose exec verilays-worker verilays report
 ```
+
+The worker runs `ghcr.io/yinoni/verilays:latest`. In production, pin a version, like `:v0.0.5`, in the file.
 
 Your agent calls `verilays.init("postgresql://verilays:verilays@localhost:5433/verilays")`, the same store through the port above. To use a Postgres you already run instead, drop the `postgres` service and point both at it. Inside the container, `localhost` is the container itself: a database on the host is `host.docker.internal` (on Linux, also add `extra_hosts: ["host.docker.internal:host-gateway"]` to the worker).
 
