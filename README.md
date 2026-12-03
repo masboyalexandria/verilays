@@ -204,13 +204,14 @@ services:
       POSTGRES_USER: verilays
       POSTGRES_PASSWORD: verilays
       POSTGRES_DB: verilays
+    ports: ["5433:5432"]   # so your agent can reach the store at localhost:5433
     volumes: [verilays-store:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "verilays"]
       interval: 2s
 
   verilays-worker:
-    build: https://github.com/yinoni/verilays.git#main
+    image: ghcr.io/yinoni/verilays:latest   # in production, pin a version: :v0.0.4
     command: verilays worker --every 10
     env_file: .env
     restart: unless-stopped
@@ -226,7 +227,9 @@ docker compose up -d
 docker compose exec verilays-worker verilays report
 ```
 
-Your agent calls `verilays.init(...)` with the same store, at an address it can reach (expose `postgres`'s port, or use a Postgres you already run and drop the `postgres` service). Inside the container, `localhost` is the container itself: a database on the host is `host.docker.internal` (on Linux, also add `extra_hosts: ["host.docker.internal:host-gateway"]` to the worker).
+Your agent calls `verilays.init("postgresql://verilays:verilays@localhost:5433/verilays")`, the same store through the port above. To use a Postgres you already run instead, drop the `postgres` service and point both at it. Inside the container, `localhost` is the container itself: a database on the host is `host.docker.internal` (on Linux, also add `extra_hosts: ["host.docker.internal:host-gateway"]` to the worker).
+
+To upgrade the worker: `docker compose pull && docker compose up -d`.
 
 With a custom `verify=` check, the worker needs your code: build your own image on top of this one with your module copied in, and add `--app myagent.tools` to the command.
 
