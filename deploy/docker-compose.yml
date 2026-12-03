@@ -1,0 +1,25 @@
+# Verilays: the action store and the worker. Next to it, a .env copied from .env.example.
+#   docker compose up -d
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: verilays
+      POSTGRES_PASSWORD: verilays
+      POSTGRES_DB: verilays
+    ports: ["5433:5432"]   # so your agent can reach the store at localhost:5433
+    volumes: [verilays-store:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "verilays"]
+      interval: 2s
+
+  verilays-worker:
+    image: ghcr.io/yinoni/verilays:latest   # in production, pin a version: :v0.0.5
+    command: verilays worker --every 10
+    env_file: .env
+    restart: unless-stopped
+    depends_on:
+      postgres: {condition: service_healthy}
+
+volumes:
+  verilays-store:
