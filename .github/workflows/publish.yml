@@ -13,3 +13,22 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv build
       - run: uv publish
+
+  image:
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write   # push to ghcr.io with the built-in GITHUB_TOKEN, no secret
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          push: true
+          # release v0.0.4 → ghcr.io/yinoni/verilays:v0.0.4, and :latest
+          tags: |
+            ghcr.io/${{ github.repository }}:${{ github.event.release.tag_name }}
+            ghcr.io/${{ github.repository }}:latest

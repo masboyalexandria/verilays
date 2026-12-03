@@ -5,6 +5,10 @@
 
 An agent's "done" is a self-report. Verilays is an open-source tool that checks your database to see if what the agent claimed actually happened.
 
+```
+pip install verilays
+```
+
 [Demo](#demo) · [Use it on your agent](#use-it-on-your-agent) · [Running it on your servers](#running-it-on-your-servers) · [How it works](#how-it-works) · [Statuses](#statuses) · [What's next](#whats-next)
 
 Your agent tells a customer "you're booked for Tuesday at 10:00". The tool returned success, the trace looks fine, and nothing reached the database. Or it landed at 11:00. Or it landed twice. Verilays records what each tool claimed, reads the record back from your own Postgres, and tells you which of these happened.
@@ -58,7 +62,8 @@ Or by hand:
 
 ```
 pip install verilays
-docker compose up -d postgres        # in this repo; the store is on localhost:55432
+docker run -d --name verilays-store -p 5433:5432 -v verilays-store:/var/lib/postgresql/data \
+  -e POSTGRES_USER=verilays -e POSTGRES_PASSWORD=verilays -e POSTGRES_DB=verilays postgres:16
 ```
 
 **2. Wrap the tool.** For a tool that inserts into a Postgres table:
@@ -66,7 +71,7 @@ docker compose up -d postgres        # in this repo; the store is on localhost:5
 ```python
 import verilays
 
-verilays.init("postgresql://verilays:verilays@localhost:55432/verilays")
+verilays.init("postgresql://verilays:verilays@localhost:5433/verilays")
 
 @verilays.action.postgres(table="orders", lookup_field="id",
                           fields_to_compare=["customer", "amount"], deadline="2m")
@@ -94,7 +99,7 @@ A wrong setting, like `lookup_field=5` or `deadline="5 min"`, never breaks your 
 **3. Run the worker.** It reads the URL of the database to check from `VERILAYS_POSTGRES`:
 
 ```
-export VERILAYS_DSN=postgresql://verilays:verilays@localhost:55432/verilays
+export VERILAYS_DSN=postgresql://verilays:verilays@localhost:5433/verilays
 VERILAYS_POSTGRES=postgresql://user:pass@localhost:5432/shop verilays worker --every 10
 ```
 
@@ -204,13 +209,14 @@ services:
       POSTGRES_USER: verilays
       POSTGRES_PASSWORD: verilays
       POSTGRES_DB: verilays
+    ports: ["5433:5432"]   # so your agent can reach the store at localhost:5433
     volumes: [verilays-store:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "verilays"]
       interval: 2s
 
   verilays-worker:
-    build: https://github.com/yinoni/verilays.git#main
+    image: ghcr.io/yinoni/verilays:latest   # in production, pin a version: :v0.0.4
     command: verilays worker --every 10
     env_file: .env
     restart: unless-stopped
@@ -226,7 +232,9 @@ docker compose up -d
 docker compose exec verilays-worker verilays report
 ```
 
-Your agent calls `verilays.init(...)` with the same store, at an address it can reach (expose `postgres`'s port, or use a Postgres you already run and drop the `postgres` service). Inside the container, `localhost` is the container itself: a database on the host is `host.docker.internal` (on Linux, also add `extra_hosts: ["host.docker.internal:host-gateway"]` to the worker).
+Your agent calls `verilays.init("postgresql://verilays:verilays@localhost:5433/verilays")`, the same store through the port above. To use a Postgres you already run instead, drop the `postgres` service and point both at it. Inside the container, `localhost` is the container itself: a database on the host is `host.docker.internal` (on Linux, also add `extra_hosts: ["host.docker.internal:host-gateway"]` to the worker).
+
+To upgrade the worker: `docker compose pull && docker compose up -d`.
 
 With a custom `verify=` check, the worker needs your code: build your own image on top of this one with your module copied in, and add `--app myagent.tools` to the command.
 
