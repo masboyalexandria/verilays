@@ -16,7 +16,10 @@ services:
   verilays-worker:
     image: ghcr.io/yinoni/verilays:latest   # in production, pin a version: :v0.0.5
     command: verilays worker --every 10
-    env_file: .env
+    environment:
+      VERILAYS_DSN: postgresql://verilays:verilays@postgres:5432/verilays   # the postgres service above
+      VERILAYS_POSTGRES: ${VERILAYS_POSTGRES:?set VERILAYS_POSTGRES in .env}
+    env_file: .env   # the optional settings: VERILAYS_POSTGRES_<DB>, Langfuse, webhook
     restart: unless-stopped
     depends_on:
       postgres: {condition: service_healthy}
