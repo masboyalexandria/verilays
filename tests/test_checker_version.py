@@ -62,9 +62,9 @@ def test_an_expired_verdict_stores_the_version_and_no_evidence(db):
         return None
 
     broken()
-    deadline = only_row(db)["deadline_at"]
+    row = only_row(db)
 
-    run_once(now=deadline)
+    run_once(now=row["deadline_at"] + (row["deadline_at"] - row["created_at"]))  # the late window ends
 
     row = only_row(db)
     assert row["status"] == "expired"
@@ -107,8 +107,11 @@ def test_the_report_line_names_the_version(bookings):
 
 def test_the_mcp_action_names_the_version(bookings):
     book_tool(writes=False)(room=4, start_time="10:00")
+    # Backdate the action past its late window, so the verdict is final by the database's clock too.
+    bookings.execute("UPDATE verilays_actions SET created_at = created_at - interval '3 minutes',"
+                     " deadline_at = deadline_at - interval '3 minutes'")
 
-    run_once(now=only_row(bookings)["deadline_at"])
+    run_once()
 
     [action] = list_actions(DSN)["actions"]
     assert action["status"] == "missing"

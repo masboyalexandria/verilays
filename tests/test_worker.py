@@ -52,6 +52,11 @@ def only_row(db):
     return rows[0]
 
 
+def late_deadline(row):
+    """When the row's late window ends: as long again after the deadline as it had before it."""
+    return row["deadline_at"] + (row["deadline_at"] - row["created_at"])
+
+
 def test_saved_booking_is_verified(bookings):
     bookings.execute("INSERT INTO bookings (room, start_time) VALUES (5, '12:00')")  # decoy, id 1
     book_tool()(room=4, start_time="10:00")  # id 2
@@ -440,19 +445,23 @@ def test_mismatch_fixed_before_the_deadline_is_verified(bookings):
     assert only_row(bookings)["status"] == "verified"
 
 
-def test_mismatch_still_wrong_at_the_deadline_stays_mismatch(bookings):
+def test_mismatch_still_wrong_when_the_late_window_ends_stays_mismatch(bookings):
     book_tool()(room=4, start_time="10:00")
     bookings.execute("UPDATE bookings SET start_time = '11:00'")
     deadline = only_row(bookings)["deadline_at"]
+    late = late_deadline(only_row(bookings))
 
     run_once(now=deadline - 30 * SECOND)
-    run_once(now=deadline)                  # not checked again: the deadline has passed
+    run_once(now=deadline + SECOND)         # checked again in the late window: still wrong
+    assert only_row(bookings)["attempts"] == 2
+
+    run_once(now=late)                      # not checked again: the late window has ended
     bookings.execute("UPDATE bookings SET start_time = '10:00'")
-    run_once(now=deadline + SECOND)
+    run_once(now=late + SECOND)
 
     row = only_row(bookings)
     assert row["status"] == "mismatch"
-    assert row["attempts"] == 1
+    assert row["attempts"] == 2
 
 
 def test_verified_is_rechecked_until_the_deadline(bookings):
@@ -551,7 +560,7 @@ def test_check_that_raises_keeps_a_provisional_mismatch(db):
     assert row["error"]
 
 
-def test_check_that_always_raises_is_expired_after_the_deadline_never_missing(db):
+def test_check_that_always_raises_is_expired_after_the_late_window_never_missing(db):
     def broken(params, result, ctx):
         raise ConnectionError("crm is down")
 
@@ -561,11 +570,15 @@ def test_check_that_always_raises_is_expired_after_the_deadline_never_missing(db
 
     send()
     deadline = only_row(db)["deadline_at"]
+    late = late_deadline(only_row(db))
 
     run_once(now=deadline - SECOND)
     assert only_row(db)["status"] == "pending"
 
     run_once(now=deadline)
+    assert only_row(db)["status"] == "pending"  # inside the late window, a recovered check could still tell
+
+    run_once(now=late)
     row = only_row(db)
     assert row["status"] == "expired"
     assert row["error"]
@@ -609,7 +622,10 @@ def test_final_verdicts_never_change(bookings):
 
     broken(room=4)                                          # check raises, expired
     deadline = max(r["deadline_at"] for r in bookings.execute("SELECT deadline_at FROM verilays_actions"))
+    late = max(late_deadline(r) for r in bookings.execute("SELECT * FROM verilays_actions"))
+    run_once(now=deadline - 30 * SECOND)                    # every row checked before its own deadline
     run_once(now=deadline)
+    run_once(now=late)                                      # the late window ends: every verdict is final
 
     def by_room():
         return {f"room {r['params']['room']}": r["status"]

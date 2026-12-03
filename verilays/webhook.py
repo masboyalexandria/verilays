@@ -12,7 +12,8 @@ TIMEOUT_SECONDS = 5
 
 # What went wrong, said after "The <tool> tool ".
 WHAT_HAPPENED = {
-    "missing": "said it wrote a record to {system}, but we didn't find it there by the deadline.",
+    "missing": "said it wrote a record to {system}, but we never found it there,"
+               " even after checking past the deadline.",
     "mismatch": "said it wrote a record to {system}, but the record there doesn't match"
                 " what the tool was expected to write.",
     "ambiguous": "wrote a record to {system} and we verified it, but it changed or disappeared afterwards."
