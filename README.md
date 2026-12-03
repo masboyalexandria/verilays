@@ -28,9 +28,10 @@ That's real output from the [demo](#demo).
 
 ## Run it on your servers
 
-Two containers: a Postgres for the action store, and the worker. Download the compose file and `.env`:
+Two containers: a Postgres for the action store, and the worker. Download the compose file and `.env` into a new folder, so nothing of yours is overwritten:
 
 ```
+mkdir verilays && cd verilays
 curl -O https://raw.githubusercontent.com/yinoni/verilays/main/deploy/docker-compose.yml
 curl -o .env https://raw.githubusercontent.com/yinoni/verilays/main/.env.example
 ```
