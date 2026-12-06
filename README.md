@@ -10,7 +10,7 @@ pip install verilays
 
 [Run it on your servers](#run-it-on-your-servers) · [Use it on your agent](#use-it-on-your-agent) · [How it works](#how-it-works) · [Statuses](#statuses) · [What's next](#whats-next) · [Demo](#demo)
 
-Your agent tells a customer "you're booked for Tuesday at 10:00". The tool returned success, the trace looks fine, and nothing reached the database. Or it landed at 11:00. Or it landed twice. Verilays records what each tool claimed, reads the record back from your own Postgres, and tells you which of these happened.
+Your agent tells a customer "you're booked for Tuesday at 10:00". The tool returned success, the trace looks fine, and nothing reached the database. Or it landed at 11:00. Or it landed twice. Verilays records what each tool claimed, reads the record back from your own database, and tells you which of these happened.
 
 ```
                 verified  mismatch  missing  failed  ambiguous
@@ -53,7 +53,7 @@ The worker runs `ghcr.io/yinoni/verilays:latest`. In production, pin a version, 
 
 To use a Postgres you already run as the store, drop the `postgres` service and point both the worker and your agent at it. Inside the container, `localhost` is the container itself: a database on the host is `host.docker.internal` (on Linux, also add `extra_hosts: ["host.docker.internal:host-gateway"]` to the worker).
 
-With a custom `verify=` check, the worker needs your code and its packages, so run it next to your agent instead of in this container. See [Not Postgres?](#not-postgres).
+With a custom `verify=` check, the worker needs your code and its packages, so run it next to your agent instead of in this container. See [Not Postgres or MySQL?](#not-postgres-or-mysql).
 
 ## Use it on your agent
 
@@ -96,6 +96,16 @@ def create_order(customer, amount):
     return {"id": new_id}
 ```
 
+For a MySQL table, the same shape with `action.mysql`, and the worker reads its connection URL from `VERILAYS_MYSQL` (or `VERILAYS_MYSQL_<DB>` when you pass `db=`):
+
+```python
+@verilays.action.mysql(table="orders", lookup_field="id",
+                       fields_to_compare=["customer", "amount"], deadline="2m")
+def create_order(customer, amount):
+    ...
+    return {"id": new_id}
+```
+
 **A tool that writes more than once**, like an order row and an inventory update: put the decorator on each function that writes, not on the tool. Each write gets its own check, so a stale inventory row shows up even when the order is fine.
 
 ```python
@@ -132,7 +142,7 @@ def create_booking(state):
     return {"booking_id": booking_id}
 ```
 
-The state can be a dict, a `TypedDict`, a dataclass or a Pydantic model. Only the checked keys are saved. For a node that writes outside Postgres, use `@verilays.langgraph(system=..., verify=fn)`, which saves the whole state as the arguments.
+The state can be a dict, a `TypedDict`, a dataclass or a Pydantic model. Only the checked keys are saved. For a node that writes outside a Postgres or MySQL table, use `@verilays.langgraph(system=..., verify=fn)`, which saves the whole state as the arguments.
 
 ### Using Langfuse?
 
@@ -211,7 +221,7 @@ The server runs on your machine over stdio, with no port, and opens the action s
 ## How it works
 
 1. The decorator runs your tool unchanged, then records the tool name, a deadline and what the worker needs to check: for `action.postgres`, only the lookup field and the compared fields. A custom `verify=` check also saves the tool's arguments and result.
-2. The worker picks up pending actions and looks the record up in your database. It opens that connection read-only, so Postgres refuses any write from it even if the user in the URL could write. A read-only user is still a good idea.
+2. The worker picks up pending actions and looks the record up in your database. It opens that connection read-only, so the database refuses any write from it even if the user in the URL could write. A read-only user is still a good idea.
 3. It keeps checking until the deadline, and a `missing` or `mismatch` action keeps being checked through the late window after it (twice the deadline in all). Found with the right values is `verified` — or `verified_late` when it only shows up after the deadline — different values is `mismatch`, and still not there when the late window ends is `missing`.
 
 If Verilays can't record a call, your tool still runs and returns as normal. It never breaks your agent.
@@ -238,13 +248,13 @@ Every verdict also records the version of Verilays that produced it (`checker_ve
 
 ## What it doesn't do (yet)
 
-- **Postgres only.** For anything else, write the check yourself (below).
+- **Postgres and MySQL checks are built in.** For anything else, write the check yourself (below).
 - **It only sees actions that go through a wrapped tool.** If the agent never calls the tool, there's nothing to check.
 - **It checks that the record matches what the agent passed, not whether it was the right action.**
 - **A row that already existed with the same values reads as `verified`.**
 - **The tool has to return the lookup key** (`{"id": 42}`).
 
-### Not Postgres?
+### Not Postgres or MySQL?
 
 Write the check yourself and pass it as `verify=`. It gets the tool's arguments, its result and the action's row, and returns a `CheckResult`:
 

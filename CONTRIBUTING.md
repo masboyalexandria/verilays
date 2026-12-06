@@ -4,11 +4,11 @@ Verilays is an early v0, built by two people. We want your help, and we read and
 
 ## What helps most
 
-1. **A check for the system your agent writes to.** Verilays checks Postgres today. Booking systems are first on our list:
+1. **A check for the system your agent writes to.** Verilays checks Postgres and MySQL today. Booking systems are first on our list:
    - Google Calendar
    - Cal.com and Calendly
    - restaurant and hotel reservation APIs
-   - and beyond bookings: MySQL, MongoDB, CRMs
+   - and beyond bookings: MongoDB, CRMs
 
    Look for issues labelled `good first issue`.
 2. **A failure your agent hit.** Something Verilays missed, or caught. Open an issue with what the agent said and what actually happened. Real cases decide what we build next.
@@ -25,6 +25,7 @@ git clone https://github.com/yinoni/verilays
 cd verilays
 uv sync
 docker compose up -d postgres     # the test database, on localhost:55432
+docker compose up -d mysql        # the MySQL test database, on localhost:55306
 uv run pytest
 ```
 
@@ -32,7 +33,7 @@ The demo runs with `docker compose run --build --rm demo`.
 
 ## Adding a check for a new system
 
-**Start with a custom check.** Write it as a `verify=` function on your own agent, as shown in the README under "Not Postgres?". If it works there, it's already useful: open an issue with the code, even before it's built in.
+**Start with a custom check.** Write it as a `verify=` function on your own agent, as shown in the README under "Not Postgres or MySQL?". If it works there, it's already useful: open an issue with the code, even before it's built in.
 
 **Then make it built in.** Follow how Postgres is done. A new system is one new file plus two small entries:
 
