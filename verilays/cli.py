@@ -17,8 +17,7 @@ from verilays.worker import retry_check_errors, run_every, run_once
 
 @click.group()
 def main():
-    """Settings come from the environment, then from a .env file in the current directory."""
-    load_dotenv(Path(".env"))
+    pass
 
 
 def load_dotenv(path):
@@ -31,7 +30,21 @@ def load_dotenv(path):
             os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
 
 
+def _load_env_file(ctx, param, path):
+    # The default ./.env may be absent; a path the user passes must exist.
+    if ctx.get_parameter_source(param.name) is not click.core.ParameterSource.DEFAULT and not path.is_file():
+        raise click.BadParameter(f"{path} not found")
+    load_dotenv(path)
+
+
+env_file_option = click.option(
+    "--env-file", type=click.Path(dir_okay=False, path_type=Path), default=".env", show_default=True,
+    expose_value=False, is_eager=True, callback=_load_env_file,
+    help="Settings file. A variable already set in the environment wins over it.")
+
+
 @main.command()
+@env_file_option
 @click.option("--app", help="Module with custom find= or verify= tools, e.g. myapp.tools. Not needed for"
                             " action.postgres.")
 @click.option("--once", is_flag=True, help="Check every pending action once, then exit.")
@@ -66,6 +79,7 @@ def worker(app, once, every):
 
 
 @main.command()
+@env_file_option
 def report():
     """Print action counts per tool and status, then every action that needs attention."""
     if "VERILAYS_DSN" not in os.environ:
@@ -74,6 +88,7 @@ def report():
 
 
 @main.command("mcp")
+@env_file_option
 def mcp_server():
     """Run a read-only MCP server over stdio, so an agent can ask which actions failed."""
     if "VERILAYS_DSN" not in os.environ:

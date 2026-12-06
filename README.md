@@ -251,7 +251,7 @@ The worker has to import that function, so run it from your agent's project, in 
 verilays worker --app myagent.tools --every 10
 ```
 
-It reads its settings from a `.env` in the folder it runs in (`VERILAYS_DSN`, plus whatever your check needs). A variable already set in the shell wins over the file.
+It reads its settings from a `.env` in the folder it runs in (`VERILAYS_DSN`, plus whatever your check needs), or from another file with `--env-file path/to/.env`. A variable already set in the shell wins over the file.
 
 ## What's next
 

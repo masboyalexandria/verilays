@@ -92,6 +92,24 @@ def test_worker_reads_the_dsns_from_a_dotenv_in_the_current_directory(bookings, 
     assert bookings.execute("SELECT status FROM verilays_actions").fetchone()["status"] == "verified"
 
 
+
+def test_env_file_reads_the_settings_from_another_path(app_dir, monkeypatch):
+    monkeypatch.delenv("VERILAYS_DSN", raising=False)
+    (app_dir / "deploy").mkdir()
+    (app_dir / "deploy" / "worker.env").write_text("VERILAYS_DSN=postgresql://nowhere:1/x\n")
+
+    result = CliRunner().invoke(main, ["report", "--env-file", "deploy/worker.env"])
+
+    assert os.environ["VERILAYS_DSN"] == "postgresql://nowhere:1/x"
+    assert "no DSN" not in result.output
+
+
+def test_env_file_that_does_not_exist_fails_with_a_clear_message(app_dir):
+    result = CliRunner().invoke(main, ["worker", "--once", "--env-file", "missing.env"])
+
+    assert result.exit_code != 0
+    assert "missing.env not found" in result.output
+
 def test_a_variable_already_set_wins_over_the_dotenv(app_dir, monkeypatch):
     monkeypatch.setenv("VERILAYS_DSN", "from-the-shell")
     (app_dir / ".env").write_text("VERILAYS_DSN=from-the-file\n")
