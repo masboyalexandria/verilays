@@ -126,3 +126,12 @@ def test_worker_start_retries_check_errors_after_the_config_is_fixed(bookings, m
     assert result.exit_code == 0, result.output
     row = bookings.execute("SELECT status, error FROM verilays_actions").fetchone()
     assert row == {"status": "verified", "error": None}
+
+
+@pytest.mark.parametrize("flags, folder", [([], ".agents/skills"), (["--claude"], ".claude/skills")])
+def test_skill_copies_the_skill_into_the_skills_folder(app_dir, flags, folder):
+    result = CliRunner().invoke(main, ["skill", *flags])
+
+    assert result.exit_code == 0, result.output
+    assert (app_dir / folder / "verilays" / "SKILL.md").exists()
+    assert (app_dir / folder / "verilays" / "references" / "postgres.md").exists()

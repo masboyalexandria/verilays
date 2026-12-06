@@ -1,9 +1,11 @@
 import importlib
 import logging
 import os
+import shutil
 import signal
 import sys
 import threading
+from pathlib import Path
 
 import click
 
@@ -70,3 +72,15 @@ def mcp_server():
     except ImportError:
         raise click.ClickException("the MCP server needs the mcp extra: pip install \"verilays[mcp]\"")
     serve(os.environ["VERILAYS_DSN"])
+
+
+@main.command()
+@click.option("--claude", is_flag=True, help="Install into .claude/skills, for Claude Code, instead of .agents/skills.")
+def skill(claude):
+    """Install the Verilays skill, so a coding agent can add Verilays to your agent."""
+    source = Path(verilays.__file__).parent / "skill"  # in the wheel
+    if not source.is_dir():
+        source = Path(verilays.__file__).parent.parent / "skills" / "verilays"  # in a source checkout
+    target = Path(".claude/skills" if claude else ".agents/skills") / "verilays"
+    shutil.copytree(source, target, dirs_exist_ok=True)
+    click.echo(f"installed the Verilays skill in {target}")
