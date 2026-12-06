@@ -10,6 +10,7 @@ WORKDIR /app
 COPY pyproject.toml uv.lock README.md ./
 COPY verilays ./verilays
 COPY examples ./examples
+COPY skills ./skills
 RUN uv sync --frozen --no-dev --all-extras
 ENV PATH="/app/.venv/bin:$PATH"
 
