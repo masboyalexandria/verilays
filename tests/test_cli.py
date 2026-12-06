@@ -1,3 +1,4 @@
+import os
 import signal
 import sys
 
@@ -8,7 +9,7 @@ import verilays
 from tests.conftest import DSN
 from tests.test_worker import postgres_tool
 from verilays import cli
-from verilays.cli import main
+from verilays.cli import load_dotenv, main
 
 APP = f"""
 import verilays
@@ -76,6 +77,46 @@ def test_worker_without_app_reads_the_dsns_from_env_and_verifies(bookings, monke
     assert result.exit_code == 0, result.output
     assert bookings.execute("SELECT status FROM verilays_actions").fetchone()["status"] == "verified"
 
+
+
+def test_worker_reads_the_dsns_from_a_dotenv_in_the_current_directory(bookings, app_dir, monkeypatch):
+    postgres_tool()(room=4, start_time="10:00")
+    monkeypatch.setattr(verilays, "_dsn", None)
+    monkeypatch.delenv("VERILAYS_DSN", raising=False)
+    monkeypatch.delenv("VERILAYS_POSTGRES_BOOKINGS", raising=False)
+    (app_dir / ".env").write_text(f"# the action store\nVERILAYS_DSN={DSN}\n\nexport VERILAYS_POSTGRES_BOOKINGS='{DSN}'\n")
+
+    result = CliRunner().invoke(main, ["worker", "--once"])
+
+    assert result.exit_code == 0, result.output
+    assert bookings.execute("SELECT status FROM verilays_actions").fetchone()["status"] == "verified"
+
+
+
+def test_env_file_reads_the_settings_from_another_path(app_dir, monkeypatch):
+    monkeypatch.delenv("VERILAYS_DSN", raising=False)
+    (app_dir / "deploy").mkdir()
+    (app_dir / "deploy" / "worker.env").write_text("VERILAYS_DSN=postgresql://nowhere:1/x\n")
+
+    result = CliRunner().invoke(main, ["report", "--env-file", "deploy/worker.env"])
+
+    assert os.environ["VERILAYS_DSN"] == "postgresql://nowhere:1/x"
+    assert "no DSN" not in result.output
+
+
+def test_env_file_that_does_not_exist_fails_with_a_clear_message(app_dir):
+    result = CliRunner().invoke(main, ["worker", "--once", "--env-file", "missing.env"])
+
+    assert result.exit_code != 0
+    assert "missing.env not found" in result.output
+
+def test_a_variable_already_set_wins_over_the_dotenv(app_dir, monkeypatch):
+    monkeypatch.setenv("VERILAYS_DSN", "from-the-shell")
+    (app_dir / ".env").write_text("VERILAYS_DSN=from-the-file\n")
+
+    load_dotenv(app_dir / ".env")
+
+    assert os.environ["VERILAYS_DSN"] == "from-the-shell"
 
 def test_without_once_fails_and_checks_nothing(db, app_dir):
     (app_dir / "cli_app_no_once.py").write_text(APP)

@@ -31,7 +31,7 @@ The client calls above are placeholders. Fetch the system's current API docs, an
   - If the check raises, the worker retries it until the deadline, then marks it `expired`.
 - **The check only reads.** Never create, change or delete anything inside it.
 - **Credentials** come from environment variables, the same way the tool gets them.
-- **The worker must import the function,** so put it in a module and run `verilays worker --app <module> --every 10`.
+- **The worker must import the function,** so put it in a module and run `verilays worker --app <module> --every 10` from the agent's project, in the agent's environment. The generic container doesn't have the person's code.
 
 ## Tell the person
 

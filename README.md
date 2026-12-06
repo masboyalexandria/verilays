@@ -53,7 +53,7 @@ The worker runs `ghcr.io/yinoni/verilays:latest`. In production, pin a version, 
 
 To use a Postgres you already run as the store, drop the `postgres` service and point both the worker and your agent at it. Inside the container, `localhost` is the container itself: a database on the host is `host.docker.internal` (on Linux, also add `extra_hosts: ["host.docker.internal:host-gateway"]` to the worker).
 
-With a custom `verify=` check, the worker needs your code: build your own image on top of this one with your module copied in, and add `--app myagent.tools` to the command.
+With a custom `verify=` check, the worker needs your code and its packages, so run it next to your agent instead of in this container. See [Not Postgres?](#not-postgres).
 
 ## Use it on your agent
 
@@ -245,7 +245,13 @@ def order_exists(params, result, row):
 def create_order(customer, amount): ...
 ```
 
-The worker has to import that function, so point it at your module: `verilays worker --app myagent.tools --every 10`.
+The worker has to import that function, so run it from your agent's project, in the same environment, and point it at your module:
+
+```
+verilays worker --app myagent.tools --every 10
+```
+
+It reads its settings from a `.env` in the folder it runs in (`VERILAYS_DSN`, plus whatever your check needs), or from another file with `--env-file path/to/.env`. A variable already set in the shell wins over the file.
 
 ## What's next
 
