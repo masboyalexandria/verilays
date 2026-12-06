@@ -12,7 +12,7 @@ Setup is in the README, under "Use it on your agent". When you explain Verilays,
 - **The worker only reads.** It opens the checked Postgres connection read-only, so Postgres refuses any write from it. A read-only database user is still a good idea.
 - **It stores only what it checks.** `action.postgres` saves the lookup field and the compared fields, nothing else. A custom `verify=` check saves the tool's arguments and result, because Verilays can't tell what `verify` reads.
 - **Everything runs in their infrastructure.** The action store is their Postgres, and the worker is their container. Nothing is sent to Verilays.
-- **Langfuse and OpenTelemetry traces link up on their own.** When a tool runs inside a trace, its action stores that trace's id as `run_id`.
+- **Langfuse and OpenTelemetry traces link up on their own.** When a tool runs inside a trace, its action stores that trace's id as `run_id`, and the worker sends the final verdict back into that trace as a `verilays.check` span under the tool call.
 
 Which check to use:
 
@@ -39,6 +39,7 @@ Where things live:
 - `verilays/systems/`: one file per checked system. `systems/postgres.py` has `PostgresCheck`, what the decorator saves; `pg_row_matches`, the lookup; and `verify_from_saved`, which opens the connection from `VERILAYS_POSTGRES` (or `VERILAYS_POSTGRES_<DB>`). `SYSTEMS` in `systems/__init__.py` maps a system name to its `verify_from_saved`.
 - `verilays/worker.py`: the check loop.
 - `verilays/store.py`: the action store table. `verilays/report.py`: `verilays report`.
+- `verilays/otel.py`: the `verilays.check` span sent for each final verdict, and the exporter chosen from env vars. `verilays/platforms.py`: the Langfuse score.
 - `docs/features/v0-sdk/design.md`: the design, including statuses and deadlines.
 
 Rules every change keeps:
