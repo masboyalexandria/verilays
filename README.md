@@ -96,6 +96,24 @@ def create_order(customer, amount):
     return {"id": new_id}
 ```
 
+**A tool that writes more than once**, like an order row and an inventory update: put the decorator on each function that writes, not on the tool. Each write gets its own check, so a stale inventory row shows up even when the order is fine.
+
+```python
+@tool
+def place_order(product_id, quantity):
+    order_id = insert_order(product_id, quantity)
+    set_stock(product_id, get_stock(product_id) - quantity)
+    return order_id
+
+@verilays.action.postgres(table="orders", lookup_field="id", fields_to_compare=["product_id", "quantity"])
+def insert_order(product_id, quantity): ...
+
+@verilays.action.postgres(table="inventory", lookup_field="product_id", fields_to_compare={"stock": "new_stock"})
+def set_stock(product_id, new_stock): ...
+```
+
+A relative update like `stock = stock - 2` can be checked only for values known in advance, not for the change itself ([#133](https://github.com/yinoni/verilays/issues/133)). Pass the new value instead, as `set_stock` does.
+
 **4. Run your agent, then read the report:**
 
 ```

@@ -29,6 +29,7 @@ Read the agent's code and list its tools: functions with `@tool`, entries in a t
 - whether it **changes something** (creates, updates, cancels or deletes a record, books, sends). Read-only tools, like search or lookup, need no check, so skip them.
 - **where it writes:** which database and table, or which API.
 - **what identifies the record:** the id it returns, or the id it was given.
+- **whether it writes more than once,** such as an order row and an inventory update. Then the checks go on each function that does a write, not on the tool (see step 4).
 
 The SDK is Python. If the tools are written in another language, tell the person, and point them to https://github.com/yinoni/verilays/issues to ask for their language.
 
@@ -48,6 +49,8 @@ Show the person the plan before editing: each tool, where it writes, and the che
 ### 4. Wrap the tools
 
 - Put the Verilays decorator directly on the function, under any framework decorator such as `@tool`.
+- **A tool that writes more than once:** put a decorator on each function it calls that writes, not on the tool. Each write gets its own check, so a stale inventory row shows up even when the order row is fine. If the writes are inline in the tool's body, ask the person before moving each into its own function.
+- **A relative update** (`stock = stock - 2`) can be checked only for values known in advance, not for the change itself. Tell the person, and suggest passing the new value to the write function instead (`set_stock(product_id, new_stock)`), so `fields_to_compare` can check it.
 - A LangGraph node takes the graph's state: use `verilays.langgraph.postgres(...)` or `verilays.langgraph(...)` in place of `verilays.action...`, with `fields_to_compare` naming keys of the state.
 - Keep each tool's behaviour exactly as it was.
 
@@ -76,7 +79,8 @@ Don't call the setup done until one action shows `verified`.
 
 Tell the person:
 
-- which tools are checked, and how;
+- which tools are checked, and how, including tools whose writes are checked one by one;
+- any relative update that is checked only for its result, not its change;
 - how to run the worker in production;
 - that `verilays report` shows every action that needs attention, and why.
 
