@@ -1,6 +1,6 @@
 [project]
 name = "verilays"
-version = "0.0.5"
+version = "0.0.6"
 description = "Catch agent actions that report success but didn't happen"
 readme = "README.md"
 license = "Apache-2.0"
@@ -31,6 +31,10 @@ dev = [
 [build-system]
 requires = ["hatchling>=1.27"]  # 1.27+ reads `license = "Apache-2.0"`
 build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel.force-include]
+# `verilays skill` copies this out of the installed package.
+"skills/verilays" = "verilays/skill"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

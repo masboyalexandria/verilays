@@ -63,6 +63,8 @@ With a custom `verify=` check, the worker needs your code: build your own image 
 npx skills add yinoni/verilays
 ```
 
+Or, after `pip install verilays`, run `verilays skill` in your project. It copies the skill to `.agents/skills/verilays`, where Codex, Cursor and most agents look. Claude Code reads only `.claude/skills`, so for Claude Code run `verilays skill --claude`.
+
 Or by hand, with the store and worker [running](#run-it-on-your-servers):
 
 **1. Install it** in your agent:
