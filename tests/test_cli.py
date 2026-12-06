@@ -1,3 +1,4 @@
+import os
 import signal
 import sys
 
@@ -8,7 +9,7 @@ import verilays
 from tests.conftest import DSN
 from tests.test_worker import postgres_tool
 from verilays import cli
-from verilays.cli import main
+from verilays.cli import load_dotenv, main
 
 APP = f"""
 import verilays
@@ -76,6 +77,28 @@ def test_worker_without_app_reads_the_dsns_from_env_and_verifies(bookings, monke
     assert result.exit_code == 0, result.output
     assert bookings.execute("SELECT status FROM verilays_actions").fetchone()["status"] == "verified"
 
+
+
+def test_worker_reads_the_dsns_from_a_dotenv_in_the_current_directory(bookings, app_dir, monkeypatch):
+    postgres_tool()(room=4, start_time="10:00")
+    monkeypatch.setattr(verilays, "_dsn", None)
+    monkeypatch.delenv("VERILAYS_DSN", raising=False)
+    monkeypatch.delenv("VERILAYS_POSTGRES_BOOKINGS", raising=False)
+    (app_dir / ".env").write_text(f"# the action store\nVERILAYS_DSN={DSN}\n\nexport VERILAYS_POSTGRES_BOOKINGS='{DSN}'\n")
+
+    result = CliRunner().invoke(main, ["worker", "--once"])
+
+    assert result.exit_code == 0, result.output
+    assert bookings.execute("SELECT status FROM verilays_actions").fetchone()["status"] == "verified"
+
+
+def test_a_variable_already_set_wins_over_the_dotenv(app_dir, monkeypatch):
+    monkeypatch.setenv("VERILAYS_DSN", "from-the-shell")
+    (app_dir / ".env").write_text("VERILAYS_DSN=from-the-file\n")
+
+    load_dotenv(app_dir / ".env")
+
+    assert os.environ["VERILAYS_DSN"] == "from-the-shell"
 
 def test_without_once_fails_and_checks_nothing(db, app_dir):
     (app_dir / "cli_app_no_once.py").write_text(APP)

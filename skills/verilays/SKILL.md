@@ -56,8 +56,9 @@ Show the person the plan before editing: each tool, where it writes, and the che
 - **Environment variables:**
   - `VERILAYS_DSN`: the action store.
   - `VERILAYS_POSTGRES`: the database the Postgres checks read (`VERILAYS_POSTGRES_<DB>` for each tool with `db=`).
-- **The command:** `verilays worker --every 10`, plus `--app <module>` when any tool uses a custom `verify=`.
-- In production it runs as its own process or container. The repo's `Dockerfile` is a generic worker image configured with environment variables only.
+- **The command:** `verilays worker --every 10`. It reads these variables from the environment, or from a `.env` in the folder it runs in.
+- **Only `action.postgres` checks:** it can run as the generic container, `deploy/docker-compose.yml` in the repo, configured with environment variables only.
+- **Any custom `verify=`:** the worker has to import the person's code and its packages, so run it from the agent's project, in the agent's environment, with `--app <module>`.
 
 ### 6. Prove it works
 

@@ -17,7 +17,18 @@ from verilays.worker import retry_check_errors, run_every, run_once
 
 @click.group()
 def main():
-    pass
+    """Settings come from the environment, then from a .env file in the current directory."""
+    load_dotenv(Path(".env"))
+
+
+def load_dotenv(path):
+    """KEY=value lines → os.environ. A variable already set keeps its value. Blank and # lines are skipped."""
+    if not path.is_file():
+        return
+    for line in path.read_text().splitlines():
+        key, sep, value = line.strip().removeprefix("export ").partition("=")
+        if sep and not key.startswith("#"):
+            os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
 
 
 @main.command()
