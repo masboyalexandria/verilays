@@ -59,8 +59,9 @@ Show the person the plan before editing: each tool, where it writes, and the che
 
 - **Environment variables:**
   - `VERILAYS_DSN`: the action store.
-  - `VERILAYS_POSTGRES`: the database the Postgres checks read (`VERILAYS_POSTGRES_<DB>` for each tool with `db=`).
-  - `VERILAYS_MYSQL`: the database the MySQL checks read (`VERILAYS_MYSQL_<DB>` for each tool with `db=`).
+  - `VERILAYS_POSTGRES`: the database the Postgres checks read (`VERILAYS_POSTGRES_<DB>` for each tool with `db=`; the agent's own variable, such as `DATABASE_URL`, for each tool with `url_env=`).
+  - `VERILAYS_MYSQL`: the database the MySQL checks read (`VERILAYS_MYSQL_<DB>` for each tool with `db=`; the agent's own variable for each tool with `url_env=`).
+  - Optional, to see each verdict in the agent's traces: the Langfuse keys, `OTEL_EXPORTER_OTLP_*`, or `BRAINTRUST_API_KEY` with `BRAINTRUST_PARENT`. The worker then sends each final verdict as a span under the tool call. Outside the Langfuse setup, install `verilays[otel]` where the worker runs. The README, "Braintrust, Phoenix or any OpenTelemetry backend", has the details.
 - **The command:** `verilays worker --every 10`. It reads these variables from the environment, or from a `.env` in the folder it runs in (`--env-file <path>` for another file).
 - **Only built-in checks (`action.postgres`, `action.mysql`):** it can run as the generic container, `deploy/docker-compose.yml` in the repo, configured with environment variables only.
 - **Any custom `verify=`:** the worker has to import the person's code and its packages, so run it from the agent's project, in the agent's environment, with `--app <module>`.

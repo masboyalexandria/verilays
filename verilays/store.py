@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS verilays_actions (
     next_check_at timestamptz,
     deadline_at timestamptz NOT NULL,
     notified boolean NOT NULL DEFAULT false,
+    otel_exported boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now()
 )
@@ -43,6 +44,11 @@ ADD_CHECKER_VERSION = """
 ALTER TABLE verilays_actions ADD COLUMN IF NOT EXISTS checker_version text
 """
 
+# Stores created before the OTLP export existed get the column; their final rows are then exported once.
+ADD_OTEL_EXPORTED = """
+ALTER TABLE verilays_actions ADD COLUMN IF NOT EXISTS otel_exported boolean NOT NULL DEFAULT false
+"""
+
 # Non-JSON values (dates, Decimals, ...) are stored as their str().
 _jsonb = partial(Jsonb, dumps=partial(json.dumps, default=str))
 
@@ -53,6 +59,7 @@ def create_table(dsn):
             conn.execute(CREATE_TABLE)
             conn.execute(CREATE_INDEX)
             conn.execute(ADD_CHECKER_VERSION)
+            conn.execute(ADD_OTEL_EXPORTED)
     except Exception as e:
         log.warning("failed to create verilays tables: %s", e)
 

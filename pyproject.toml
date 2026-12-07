@@ -17,6 +17,8 @@ dependencies = [
 [project.optional-dependencies]
 # The worker sends each verdict to Langfuse as a score when LANGFUSE_SECRET_KEY is set.
 langfuse = ["langfuse>=3"]
+# The worker sends each final verdict as an OTLP span when OTEL_EXPORTER_OTLP_* or BRAINTRUST_API_KEY is set.
+otel = ["opentelemetry-sdk>=1.45.2", "opentelemetry-exporter-otlp-proto-http>=1.45.2"]
 # `verilays mcp`: a read-only MCP server over the action store.
 mcp = ["mcp>=2.3"]
 
@@ -25,6 +27,7 @@ verilays = "verilays.cli:main"
 
 [dependency-groups]
 dev = [
+    "opentelemetry-exporter-otlp-proto-http>=1.45.2",
     "opentelemetry-sdk>=1.45.2",
     "pytest>=8",
 ]

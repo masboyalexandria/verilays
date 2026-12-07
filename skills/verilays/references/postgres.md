@@ -17,6 +17,7 @@ def create_booking(room, start_time):
 ## Filling in each setting
 
 - **`db`:** leave it out when the agent writes to one database; the worker reads its URL from `VERILAYS_POSTGRES`. Only when it writes to several, give each a short name: `db="crm"` → `VERILAYS_POSTGRES_CRM`.
+- **`url_env`:** instead of `db`, when the agent already reads its database URL from a variable: `url_env="DATABASE_URL"`. It's the variable's **name**, not its value: never `url_env=os.environ["DATABASE_URL"]`. The worker then reads that variable, so there's no `VERILAYS_POSTGRES` to set. Only the name is saved, never the URL. Don't pass both.
 - **`table`:** the table name as it appears in the database's default schema.
 - **`lookup_field`:** the column that identifies the row, usually `id`. The tool must either return it in a dict (`{"id": 42}`) or take it as an argument (`cancel_booking(id)`). When the name differs from the column, map it, column first: `lookup_field={"id": "booking_id"}`.
 - **`fields_to_compare`:** tool arguments that are saved as-is into columns. A list when argument and column share a name (`["room"]`), a dict `{column: argument}` when they don't (`{"room_id": "room"}`). Leave out any argument the tool transforms before saving. Every argument named here must be in the tool's signature, or the tool is left unchecked with a warning.

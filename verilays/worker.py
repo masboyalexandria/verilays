@@ -7,7 +7,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 import verilays
-from verilays import webhook
+from verilays import otel, webhook
 from verilays.checks import CHECKER_VERSION, CheckResult, ConfigError, DatabaseDown
 from verilays.platforms import PLATFORMS
 from verilays.systems import SYSTEMS
@@ -89,11 +89,13 @@ def run_once(now=None):
     changed it after the agent's write, so it becomes ambiguous (final), never a failure.
     A check that raises keeps the row's status until its late deadline, then expired.
     With VERILAYS_WEBHOOK_URL set, every final failure is then sent there once (see _notify).
+    With an OTLP exporter set, every final verdict in a trace is then sent as a span once (see _export_spans).
     """
     # A row that stays pending must not come back in this pass, so each batch starts after the last one.
     after = (datetime.datetime.min.replace(tzinfo=datetime.timezone.utc), uuid.UUID(int=0))
     connections = {}
     platforms = _open_platforms()
+    exporter = otel.open_exporter()
     try:
         with psycopg.connect(verilays._dsn, row_factory=dict_row) as conn:
             if now is None:
@@ -126,12 +128,16 @@ def run_once(now=None):
             webhook_url = os.environ.get(webhook.ENV)
             if webhook_url:
                 _notify(conn, now, webhook_url)
+            if exporter:
+                _export_spans(conn, now, exporter)
     finally:
         for checked_db in connections.values():
             if checked_db is not None:
                 checked_db.close()
         for platform in platforms:
             _flush(platform)
+        if exporter:
+            exporter.shutdown()
 
 
 def _check_row(conn, row, now, connections, platforms=()):
@@ -250,6 +256,56 @@ def _send_to_webhook(url, row):
                     row["action_id"], row["status"], e)
         return False
     log.info("action %s → %s sent to the webhook", row["action_id"], row["status"])
+    return True
+
+
+def _export_spans(conn, now, exporter):
+    """Send every final verdict in a trace not exported yet as a span, and mark it exported.
+
+    verified_late, ambiguous, expired and failed are final when set. verified is final at its
+    deadline, since until then a recheck can make it ambiguous. missing and mismatch are final
+    at the late deadline, since until then a recheck can make them verified_late.
+    pending and check_error are never final.
+    Each batch is one export request and one UPDATE. A failed export leaves the whole batch
+    unmarked for the next pass and stops this one, so a down backend costs one timeout per pass.
+    """
+    while True:
+        with conn.transaction():
+            rows = conn.execute(
+                "SELECT * FROM verilays_actions"
+                " WHERE NOT otel_exported AND run_id IS NOT NULL"
+                " AND (status IN ('verified_late', 'ambiguous', 'expired', 'failed')"
+                " OR (status = 'verified' AND deadline_at <= %s)"
+                " OR (status IN ('missing', 'mismatch')"
+                "     AND deadline_at + (deadline_at - created_at) <= %s))"
+                " ORDER BY created_at, action_id LIMIT %s FOR UPDATE SKIP LOCKED",
+                (now, now, BATCH_SIZE),
+            ).fetchall()
+            if not rows:
+                return
+            if not _send_spans(exporter, rows):
+                return
+            action_ids = [row["action_id"] for row in rows]
+            conn.execute("UPDATE verilays_actions SET otel_exported = true WHERE action_id = ANY(%s)",
+                         (action_ids,))
+        if len(rows) < BATCH_SIZE:
+            return
+
+
+def _send_spans(exporter, rows):
+    # Sent synchronously so rows are marked only once the backend took them; the next pass retries otherwise.
+    from opentelemetry.sdk.trace.export import SpanExportResult
+
+    try:
+        spans = [otel.verdict_span(row) for row in rows]
+        result = exporter.export(spans)
+    except Exception as e:
+        log.warning("%d verdict(s) not exported as spans, retrying next pass: %r", len(rows), e)
+        return False
+    if result != SpanExportResult.SUCCESS:
+        log.warning("%d verdict(s) not exported as spans (%s), retrying next pass", len(rows), result.name)
+        return False
+    log.info("%d verdict(s) exported as spans", len(rows))
     return True
 
 
