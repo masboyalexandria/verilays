@@ -141,7 +141,7 @@ def test_action_postgres_saves_its_check_in_the_row_and_needs_no_verify(db):
 
     row = db.execute("SELECT * FROM verilays_actions").fetchone()
     assert row["system"] == "postgres"
-    assert row["check"] == {"db": "bookings", "table": "bookings", "lookup_field": {"id": "id"},
+    assert row["check"] == {"db": "bookings", "url_env": None, "table": "bookings", "lookup_field": {"id": "id"},
                             "fields_to_compare": {"room": "room", "start_time": "start_time"},
                             "duplicate_window": "1m",
                             "exists": True, "expected": None}
@@ -239,6 +239,7 @@ def test_saved_check_fills_missing_keys_and_drops_unknown_ones():
     ({"expected": "cancelled"}, "expected must be dict | None, got 'cancelled'"),
     ({"deadline": "5 min"}, "deadline must look like '10s', '5m' or '1h'"),
     ({"duplicate_window": "1d"}, "deadline must look like '10s', '5m' or '1h'"),
+    ({"url_env": "DATABASE_URL"}, "pass db or url_env, not both"),
 ])
 def test_action_postgres_with_a_bad_setting_still_runs_the_tool_unchecked(db, caplog, bad, message):
     args = {"db": "shop", "table": "orders", "lookup_field": "id", "fields_to_compare": [], **bad}

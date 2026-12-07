@@ -42,6 +42,8 @@ In `.env`, set `VERILAYS_POSTGRES` to the database your tools write to:
 VERILAYS_POSTGRES=postgresql://readonly:password@your-db-host:5432/shop
 ```
 
+If your agent already has the URL in a variable such as `DATABASE_URL`, pass `url_env="DATABASE_URL"` to `action.postgres` and give the worker that variable instead. Only the variable's name is saved, never the URL. The worker still opens it read-only.
+
 Start it, and check the worker can read the store:
 
 ```

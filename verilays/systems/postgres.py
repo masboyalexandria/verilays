@@ -17,6 +17,7 @@ class PostgresCheck:
     """What action.postgres saves in the action's `check`, and what the worker reads back."""
     table: str
     db: str | None = None
+    url_env: str | None = None
     lookup_field: str | dict
     fields_to_compare: list | dict
     duplicate_window: str = "1m"
@@ -29,6 +30,8 @@ class PostgresCheck:
             value = getattr(self, f.name)
             if not isinstance(value, f.type):
                 raise TypeError(f"{f.name} must be {getattr(f.type, '__name__', f.type)}, got {value!r}")
+        if self.db is not None and self.url_env is not None:
+            raise ValueError("pass db or url_env, not both")
         # Saved and read back as {column: argument}, whichever form was passed.
         self.lookup_field = by_column(self.lookup_field)
         if len(self.lookup_field) != 1:
@@ -109,11 +112,12 @@ CHECK_TIMEOUT_SECONDS = 5
 def verify_from_saved(saved_check, connections):
     """The worker's entry: the saved PostgresCheck → a verify function on this pass's connection."""
     check = PostgresCheck.from_saved(saved_check)
-    # db names one of several databases; without it, the one database is in VERILAYS_POSTGRES.
-
+    # url_env names the agent's own variable; db names one of several databases;
+    # without either, the one database is in VERILAYS_POSTGRES.
     env = VERILAYS_POSTGRES_ENV
-
-    if check.db is not None:
+    if check.url_env is not None:
+        env = check.url_env
+    elif check.db is not None:
         env = f"{VERILAYS_POSTGRES_ENV}_{check.db.upper()}"
 
     if env not in os.environ:

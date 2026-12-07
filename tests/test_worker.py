@@ -1017,3 +1017,20 @@ def test_mismatch_sends_this_checks_evidence_with_the_diff(bookings, platform):
 
     assert platform[0].sent[0][2] == "mismatch"
     assert platform[0].evidence["diff"] == {"room": {"expected": 4, "got": "9"}}  # the recipe compares as text
+
+
+def test_action_postgres_with_url_env_reads_the_agents_own_variable(bookings, monkeypatch):
+    monkeypatch.delenv("VERILAYS_POSTGRES", raising=False)
+    monkeypatch.setenv("DATABASE_URL", DSN)
+    bookings.execute("INSERT INTO bookings (id, room, start_time) VALUES (7, 4, '10:00')")
+
+    @verilays.action.postgres("create_booking", url_env="DATABASE_URL", table="bookings",
+                              lookup_field="id", fields_to_compare=["room"])
+    def create_booking(room):
+        return {"id": 7}
+
+    create_booking(room=4)
+    assert only_row(bookings)["check"]["url_env"] == "DATABASE_URL"  # the name only, never the URL
+
+    run_once()
+    assert only_row(bookings)["status"] == "verified"
