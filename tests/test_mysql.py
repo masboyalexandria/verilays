@@ -48,7 +48,7 @@ def test_action_mysql_saves_its_check_in_the_row_and_needs_no_verify(db):
 
     row = db.execute("SELECT * FROM verilays_actions").fetchone()
     assert row["system"] == "mysql"
-    assert row["check"] == {"db": "bookings", "table": "bookings", "lookup_field": {"id": "id"},
+    assert row["check"] == {"db": "bookings", "url_env": None, "table": "bookings", "lookup_field": {"id": "id"},
                             "fields_to_compare": {"room": "room", "start_time": "start_time"},
                             "duplicate_window": "1m",
                             "exists": True, "expected": None}
@@ -126,6 +126,17 @@ def test_action_mysql_is_verified_with_only_the_db_env_var(mysql_bookings, db, m
     row = only_row(db)
     assert row["status"] == "verified"
     assert row["evidence"] == {"key": {"id": 1}}
+
+
+def test_action_mysql_with_url_env_reads_the_agents_own_variable(mysql_bookings, db, monkeypatch):
+    monkeypatch.delenv("VERILAYS_MYSQL", raising=False)
+    monkeypatch.setenv("DATABASE_URL", MYSQL_DSN)
+    mysql_tool(db=None, url_env="DATABASE_URL")(room=4, start_time="10:00")
+    assert only_row(db)["check"]["url_env"] == "DATABASE_URL"  # the name only, never the URL
+
+    run_once()
+
+    assert only_row(db)["status"] == "verified"
 
 
 def test_action_mysql_without_db_reads_verilays_mysql(mysql_bookings, db, monkeypatch):

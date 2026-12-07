@@ -98,7 +98,7 @@ def create_order(customer, amount):
     return {"id": new_id}
 ```
 
-For a MySQL table, the same shape with `action.mysql`, and the worker reads its connection URL from `VERILAYS_MYSQL` (or `VERILAYS_MYSQL_<DB>` when you pass `db=`):
+For a MySQL table, the same shape with `action.mysql`, and the worker reads its connection URL from `VERILAYS_MYSQL` (or `VERILAYS_MYSQL_<DB>` when you pass `db=`, or your own variable's name with `url_env=`):
 
 ```python
 @verilays.action.mysql(table="orders", lookup_field="id",

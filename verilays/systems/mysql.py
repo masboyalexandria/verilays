@@ -1,48 +1,21 @@
 import contextlib
-import os
 from collections.abc import Callable
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from urllib.parse import unquote, urlparse
 
 import pymysql
 from pymysql.cursors import DictCursor
 
 from verilays.checks import CheckResult, ConfigError, DatabaseDown, by_column, lookup_value
+from verilays.systems.db import DBCheck
 
 VERILAYS_MYSQL_ENV = "VERILAYS_MYSQL"
 
 
 @dataclass(kw_only=True)
-class MySQLCheck:
+class MySQLCheck(DBCheck):
     """What action.mysql saves in the action's `check`, and what the worker reads back."""
     table: str
-    db: str | None = None
-    lookup_field: str | dict
-    fields_to_compare: list | dict
-    duplicate_window: str = "1m"
-    exists: bool = True
-    expected: dict | None = None
-
-    def __post_init__(self):
-        # Type hints only warn in the editor; this makes a wrong type fail when the tool's file loads.
-        for f in fields(self):
-            value = getattr(self, f.name)
-            if not isinstance(value, f.type):
-                raise TypeError(f"{f.name} must be {getattr(f.type, '__name__', f.type)}, got {value!r}")
-        # Saved and read back as {column: argument}, whichever form was passed.
-        self.lookup_field = by_column(self.lookup_field)
-        if len(self.lookup_field) != 1:
-            raise ValueError(f"lookup_field must name one column, got {self.lookup_field!r}")
-        self.fields_to_compare = by_column(self.fields_to_compare)
-        for column, argument in {**self.lookup_field, **self.fields_to_compare}.items():
-            if not isinstance(column, str) or not isinstance(argument, str):
-                raise TypeError(f"column and argument names must be str, got {column!r}: {argument!r}")
-
-    @classmethod
-    def from_saved(cls, saved):
-        """Older rows miss newer keys (the defaults fill them); a newer Verilays's extra keys are dropped."""
-        known = {f.name for f in fields(cls)}
-        return cls(**{k: v for k, v in saved.items() if k in known})
 
 
 def _ident(name: str) -> str:
@@ -144,17 +117,7 @@ def _connect(url, env):
 def verify_from_saved(saved_check, connections):
     """The worker's entry: the saved MySQLCheck → a verify function on this pass's connection."""
     check = MySQLCheck.from_saved(saved_check)
-    # db names one of several databases; without it, the one database is in VERILAYS_MYSQL.
-
-    env = VERILAYS_MYSQL_ENV
-
-    if check.db is not None:
-        env = f"{VERILAYS_MYSQL_ENV}_{check.db.upper()}"
-
-    if env not in os.environ:
-        raise ConfigError(f"{env} is not set; set it to the URL of the database to check")
-
-    url = os.environ[env]
+    env, url = check.read_url(VERILAYS_MYSQL_ENV)
     if url in connections and connections[url] is None:
         raise DatabaseDown(f"the database in {env} didn't answer earlier in this pass")
     if url not in connections:
