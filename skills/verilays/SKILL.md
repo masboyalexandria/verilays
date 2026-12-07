@@ -19,6 +19,7 @@ Your job is to wire it into the person's agent and prove that one action comes b
 2. **Ask before you change their code.** Show the person the list of tools you plan to wrap and the check for each, and wait for their yes.
 3. **Never trigger a real action to test it.** Call a tool only in a development or test environment, with test data, and only after the person says which one.
 4. **Never ask for credentials in chat.** Database URLs go in environment variables or a `.env` file the person fills in.
+5. **Only add the decorator. Never change a tool's code to fit Verilays.** Not its body, its arguments, its return value or its name, and don't split it into smaller functions. The only lines you add are the import, `verilays.init(...)`, and one decorator line per checked function. If a tool can't be checked as it's written, leave it unchecked and tell the person why.
 
 ## Workflow
 
@@ -50,10 +51,11 @@ Show the person the plan before editing: each tool, where it writes, and the che
 ### 4. Wrap the tools
 
 - Put the Verilays decorator directly on the function, under any framework decorator such as `@tool`.
-- **A tool that writes more than once:** put a decorator on each function it calls that writes, not on the tool. Each write gets its own check, so a stale inventory row shows up even when the order row is fine. If the writes are inline in the tool's body, ask the person before moving each into its own function.
-- **A relative update** (`stock = stock - 2`) can be checked only for values known in advance, not for the change itself. Tell the person, and suggest passing the new value to the write function instead (`set_stock(product_id, new_stock)`), so `fields_to_compare` can check it.
+- **A tool that writes more than once:** put a decorator on each function it already calls that writes, not on the tool. Each write gets its own check, so a stale inventory row shows up even when the order row is fine. If the writes are inline in the tool's body, don't move them into functions: check the one write the tool's arguments and result can find, and tell the person the others aren't checked.
+- **A relative update** (`stock = stock - 2`) can be checked only for values known in advance, not for the change itself. Tell the person; don't rewrite it.
+- **A tool that neither returns nor takes the record's id** can't be looked up. Leave it unchecked and tell the person; don't change what it returns.
 - A LangGraph node takes the graph's state: use `verilays.langgraph.postgres(...)`, `verilays.langgraph.mysql(...)` or `verilays.langgraph(...)` in place of `verilays.action...`, with `fields_to_compare` naming keys of the state.
-- Keep each tool's behaviour exactly as it was.
+- When you're done, the diff of every tool file is decorator lines only (plus the import).
 
 ### 5. Run the worker
 
@@ -72,9 +74,9 @@ Show the person the plan before editing: each tool, where it writes, and the che
 2. Run `verilays worker --once`, then `verilays report`.
 3. The action should be `verified`.
    - **`check_error`:** the report says why, usually a missing environment variable.
-   - **Stays `pending`:** the reason is in that action's `error` column in `verilays_actions`. It's usually a wrong table or column name, or a tool that doesn't return its id.
+   - **Stays `pending`:** the reason is in that action's `error` column in `verilays_actions`. It's usually a wrong table or column name, or a `lookup_field` that doesn't match what the tool returns.
    
-   Fix it and run again.
+   Fix the decorator's settings, not the tool, and run again.
 
 Don't call the setup done until one action shows `verified`.
 
@@ -84,6 +86,7 @@ Tell the person:
 
 - which tools are checked, and how, including tools whose writes are checked one by one;
 - any relative update that is checked only for its result, not its change;
+- any tool or write left unchecked because checking it would mean changing its code;
 - how to run the worker in production;
 - that `verilays report` shows every action that needs attention, and why.
 
