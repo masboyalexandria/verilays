@@ -37,6 +37,7 @@ The SDK is Python. If the tools are written in another language, tell the person
 ### 2. Choose a check for each tool
 
 - **It writes to Postgres** (including Supabase, Neon and RDS): read [references/postgres.md](references/postgres.md).
+- **It writes to MySQL** (including MariaDB, RDS and PlanetScale): read [references/mysql.md](references/mysql.md).
 - **It writes anywhere else** (a calendar, a booking or CRM API, another database): read [references/other-systems.md](references/other-systems.md).
 
 Show the person the plan before editing: each tool, where it writes, and the check you'll add.
@@ -53,7 +54,7 @@ Show the person the plan before editing: each tool, where it writes, and the che
 - **A tool that writes more than once:** put a decorator on each function it already calls that writes, not on the tool. Each write gets its own check, so a stale inventory row shows up even when the order row is fine. If the writes are inline in the tool's body, don't move them into functions: check the one write the tool's arguments and result can find, and tell the person the others aren't checked.
 - **A relative update** (`stock = stock - 2`) can be checked only for values known in advance, not for the change itself. Tell the person; don't rewrite it.
 - **A tool that neither returns nor takes the record's id** can't be looked up. Leave it unchecked and tell the person; don't change what it returns.
-- A LangGraph node takes the graph's state: use `verilays.langgraph.postgres(...)` or `verilays.langgraph(...)` in place of `verilays.action...`, with `fields_to_compare` naming keys of the state.
+- A LangGraph node takes the graph's state: use `verilays.langgraph.postgres(...)`, `verilays.langgraph.mysql(...)` or `verilays.langgraph(...)` in place of `verilays.action...`, with `fields_to_compare` naming keys of the state.
 - When you're done, the diff of every tool file is decorator lines only (plus the import).
 
 ### 5. Run the worker
@@ -61,9 +62,10 @@ Show the person the plan before editing: each tool, where it writes, and the che
 - **Environment variables:**
   - `VERILAYS_DSN`: the action store.
   - `VERILAYS_POSTGRES`: the database the Postgres checks read (`VERILAYS_POSTGRES_<DB>` for each tool with `db=`; the agent's own variable, such as `DATABASE_URL`, for each tool with `url_env=`).
+  - `VERILAYS_MYSQL`: the database the MySQL checks read (`VERILAYS_MYSQL_<DB>` for each tool with `db=`; the agent's own variable for each tool with `url_env=`).
   - Optional, to see each verdict in the agent's traces: the Langfuse keys, `OTEL_EXPORTER_OTLP_*`, or `BRAINTRUST_API_KEY` with `BRAINTRUST_PARENT`. The worker then sends each final verdict as a span under the tool call. Outside the Langfuse setup, install `verilays[otel]` where the worker runs. The README, "Braintrust, Phoenix or any OpenTelemetry backend", has the details.
 - **The command:** `verilays worker --every 10`. It reads these variables from the environment, or from a `.env` in the folder it runs in (`--env-file <path>` for another file).
-- **Only `action.postgres` checks:** it can run as the generic container, `deploy/docker-compose.yml` in the repo, configured with environment variables only.
+- **Only built-in checks (`action.postgres`, `action.mysql`):** it can run as the generic container, `deploy/docker-compose.yml` in the repo, configured with environment variables only.
 - **Any custom `verify=`:** the worker has to import the person's code and its packages, so run it from the agent's project, in the agent's environment, with `--app <module>`.
 
 ### 6. Prove it works

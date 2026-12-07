@@ -9,6 +9,7 @@ from collections.abc import Callable
 from verilays import store
 from verilays.checks import CHECKER_VERSION, by_column, check_with_finder
 from verilays.systems.google_calendar import GoogleCalendarCheck
+from verilays.systems.mysql import MySQLCheck
 from verilays.systems.postgres import PostgresCheck
 from opentelemetry import trace
 
@@ -193,6 +194,43 @@ def _postgres(tool_name: str | None = None, *, table: str, db: str | None = None
     return _require_arguments(record, tool_name, check.fields_to_compare.values(), from_state)
 
 
+def _mysql(tool_name: str | None = None, *, table: str, db: str | None = None, url_env: str | None = None,
+           lookup_field: str | dict, fields_to_compare: list[str] | dict | None = None,
+           deadline: str = "1m", duplicate_window: str = "1m", exists: bool = True,
+           expected: dict | None = None, from_state: bool = False) -> Callable:
+    """The worker reads the database's URL from VERILAYS_MYSQL and checks the row with mysql_row_matches.
+
+    db: only when the agent writes to more than one database; db="crm" reads VERILAYS_MYSQL_CRM instead.
+    url_env: the NAME of the variable the agent already connects with, not its value:
+    url_env="DATABASE_URL" reads DATABASE_URL instead. Only the name is saved, never the URL.
+
+    lookup_field: "id", or {"id": "booking_id"} when the tool returns (or takes) the id under another name.
+    fields_to_compare: ["room"] when the argument and the column share a name,
+    {"room_id": "room"} (column: argument) when they don't.
+    duplicate_window: an earlier call with the same fields_to_compare values within this time
+    marks the later one as its duplicate.
+    exists=False: for a delete tool, verified once the row with lookup_field is gone.
+    expected: {"status": "cancelled"} for values the tool sets that aren't its arguments;
+    a field in both fields_to_compare and expected is checked against expected.
+    """
+    if fields_to_compare is None:
+        fields_to_compare = []
+    # Fail open: a mistake here must not break the tool, only leave it unchecked.
+    try:
+        parse_duration(deadline)
+        parse_duration(duplicate_window)
+        check = MySQLCheck(db=db, url_env=url_env, table=table, lookup_field=lookup_field,
+                           fields_to_compare=fields_to_compare, duplicate_window=duplicate_window, exists=exists, expected=expected)
+    except (TypeError, ValueError) as e:
+        error = e  # `e` is cleared when the except block ends
+        return lambda fn: _leave_unchecked(fn, tool_name, error)
+
+    record = _action(tool_name, system="mysql", check=dataclasses.asdict(check), deadline=deadline,
+                     from_state=from_state)
+
+    return _require_arguments(record, tool_name, check.fields_to_compare.values(), from_state)
+
+
 def _google_calendar(tool_name: str | None = None, *, calendar: str | None = None, lookup_field: str | None = None,
                      fields_to_compare: list[str] | dict, deadline: str = "1m", from_state: bool = False) -> Callable:
     """The worker reads the calendar's id from VERILAYS_GOOGLE_CALENDAR and checks the event in it.
@@ -272,9 +310,10 @@ def _custom(tool_name: str | None = None, *, find: Callable | None = None,
 
 
 class _Action:
-    """Record actions with a built-in Postgres check or an app-provided finder or verifier."""
+    """Record actions with a built-in Postgres or MySQL check or an app-provided finder or verifier."""
     __call__ = staticmethod(_action)
     postgres = staticmethod(_postgres)
+    mysql = staticmethod(_mysql)
     google_calendar = staticmethod(_google_calendar)
     custom = staticmethod(_custom)
 
@@ -290,6 +329,7 @@ class _LangGraph:
     """
     __call__ = staticmethod(functools.partial(_action, from_state=True))
     postgres = staticmethod(functools.partial(_postgres, from_state=True))
+    mysql = staticmethod(functools.partial(_mysql, from_state=True))
     google_calendar = staticmethod(functools.partial(_google_calendar, from_state=True))
 
 

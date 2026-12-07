@@ -1,54 +1,21 @@
 import contextlib
-import os
 from collections.abc import Callable
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 
 import psycopg
 from psycopg import sql
 from psycopg.rows import dict_row
 
-from verilays.checks import CheckResult, ConfigError, DatabaseDown, by_column, lookup_value
+from verilays.checks import CheckResult, DatabaseDown, by_column, lookup_value
+from verilays.systems.db import DBCheck
 
 VERILAYS_POSTGRES_ENV = "VERILAYS_POSTGRES"
 
 
 @dataclass(kw_only=True)
-class PostgresCheck:
+class PostgresCheck(DBCheck):
     """What action.postgres saves in the action's `check`, and what the worker reads back."""
     table: str
-    db: str | None = None
-    url_env: str | None = None
-    lookup_field: str | dict
-    fields_to_compare: list | dict
-    duplicate_window: str = "1m"
-    exists: bool = True
-    expected: dict | None = None
-
-    def __post_init__(self):
-        # Type hints only warn in the editor; this makes a wrong type fail when the tool's file loads.
-        for f in fields(self):
-            value = getattr(self, f.name)
-            if not isinstance(value, f.type):
-                raise TypeError(f"{f.name} must be {getattr(f.type, '__name__', f.type)}, got {value!r}")
-        if self.db is not None and self.url_env is not None:
-            raise ValueError("pass db or url_env, not both")
-        # A URL here would save its password in the action store.
-        if self.url_env is not None and "://" in self.url_env:
-            raise ValueError("url_env is the variable's name, like 'DATABASE_URL', not the URL")
-        # Saved and read back as {column: argument}, whichever form was passed.
-        self.lookup_field = by_column(self.lookup_field)
-        if len(self.lookup_field) != 1:
-            raise ValueError(f"lookup_field must name one column, got {self.lookup_field!r}")
-        self.fields_to_compare = by_column(self.fields_to_compare)
-        for column, argument in {**self.lookup_field, **self.fields_to_compare}.items():
-            if not isinstance(column, str) or not isinstance(argument, str):
-                raise TypeError(f"column and argument names must be str, got {column!r}: {argument!r}")
-
-    @classmethod
-    def from_saved(cls, saved):
-        """Older rows miss newer keys (the defaults fill them); a newer Verilays's extra keys are dropped."""
-        known = {f.name for f in fields(cls)}
-        return cls(**{k: v for k, v in saved.items() if k in known})
 
 
 def pg_row_matches(connect: Callable, table: str, lookup_field: str | dict, fields_to_compare: list | dict,
@@ -115,18 +82,7 @@ CHECK_TIMEOUT_SECONDS = 5
 def verify_from_saved(saved_check, connections):
     """The worker's entry: the saved PostgresCheck → a verify function on this pass's connection."""
     check = PostgresCheck.from_saved(saved_check)
-    # url_env names the agent's own variable; db names one of several databases;
-    # without either, the one database is in VERILAYS_POSTGRES.
-    env = VERILAYS_POSTGRES_ENV
-    if check.url_env is not None:
-        env = check.url_env
-    elif check.db is not None:
-        env = f"{VERILAYS_POSTGRES_ENV}_{check.db.upper()}"
-
-    if env not in os.environ:
-        raise ConfigError(f"{env} is not set; set it to the URL of the database to check")
-
-    url = os.environ[env]
+    env, url = check.read_url(VERILAYS_POSTGRES_ENV)
     if url in connections and connections[url] is None:
         raise DatabaseDown(f"the database in {env} didn't answer earlier in this pass")
     if url not in connections:
