@@ -154,6 +154,34 @@ Each verdict then shows up in Langfuse as a `verilays` score on the tool call, w
 
 On a `mismatch`, that line includes the real values from your database (`start_time: expected 10:00, got 11:00:00`), so they're sent to Langfuse too.
 
+Once the verdict is final, it also shows up as a `verilays.check` span nested under the tool call (see below). The score can change, for example from `verified` to `ambiguous`; the span is sent once.
+
+### Braintrust, Phoenix or any OpenTelemetry backend
+
+The worker sends each final verdict as a `verilays.check` span, nested under the tool call's span, in the same trace. Install the extra where the worker runs:
+
+```
+pip install "verilays[otel]"
+```
+
+And give the worker one of these in `.env`:
+
+```
+# Any OTLP backend (Phoenix, Jaeger, an OTel Collector, ...): the standard OTel variables
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:6006
+OTEL_EXPORTER_OTLP_HEADERS=api_key=...
+
+# Braintrust
+BRAINTRUST_API_KEY=sk-...
+BRAINTRUST_PARENT=project_name:my-agent
+```
+
+With only the Langfuse keys above, the span goes to Langfuse. If several are set, `OTEL_EXPORTER_OTLP_*` wins, then Braintrust, then Langfuse: the span goes to one place. To send it to several, point `OTEL_EXPORTER_OTLP_ENDPOINT` at an OTel Collector.
+
+The span carries the verdict as GenAI evaluation attributes, on the span and on a `gen_ai.evaluation.result` event: `gen_ai.evaluation.score.label` is the status, `gen_ai.evaluation.score.value` is 1 for `verified` and `verified_late` and 0 otherwise, and `gen_ai.evaluation.explanation` is the same text Langfuse gets. Braintrust turns the event into a score.
+
+It's sent once, when the status is final: `verified` after its deadline, `missing` and `mismatch` after the late window, the others as soon as they're set. Only actions that ran inside a trace are sent. If the backend is down, the worker logs a warning and sends it again on its next pass.
+
 ### Alerts to a webhook
 
 Give the worker a URL in `.env`, and it POSTs each failure there as JSON:
@@ -216,7 +244,7 @@ The server runs on your machine over stdio, with no port, and opens the action s
 
 If Verilays can't record a call, your tool still runs and returns as normal. It never breaks your agent.
 
-Everything runs in your infrastructure: the action store is your Postgres, and the worker is your container (`Dockerfile`, configured with env vars only). Nothing is sent to us. If you turn on Langfuse or a webhook, verdicts go to your own Langfuse project or URL.
+Everything runs in your infrastructure: the action store is your Postgres, and the worker is your container (`Dockerfile`, configured with env vars only). Nothing is sent to us. If you turn on Langfuse, an OpenTelemetry backend or a webhook, verdicts go to your own project, backend or URL.
 
 ## Statuses
 

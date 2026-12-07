@@ -105,6 +105,7 @@ One table, `verilays_actions`, created by `verilays.init()` with `CREATE TABLE I
 | `next_check_at` | timestamptz null |
 | `deadline_at` | timestamptz |
 | `notified` | bool — a final failure was sent to `VERILAYS_WEBHOOK_URL` |
+| `otel_exported` | bool — a final verdict in a trace was sent as an OTLP span (`verilays.check`) |
 | `created_at`, `updated_at` | timestamptz |
 
 Workers claim due rows with `FOR UPDATE SKIP LOCKED`, so several can run safely; one is the normal setup.
