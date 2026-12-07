@@ -32,6 +32,9 @@ class PostgresCheck:
                 raise TypeError(f"{f.name} must be {getattr(f.type, '__name__', f.type)}, got {value!r}")
         if self.db is not None and self.url_env is not None:
             raise ValueError("pass db or url_env, not both")
+        # A URL here would save its password in the action store.
+        if self.url_env is not None and "://" in self.url_env:
+            raise ValueError("url_env is the variable's name, like 'DATABASE_URL', not the URL")
         # Saved and read back as {column: argument}, whichever form was passed.
         self.lookup_field = by_column(self.lookup_field)
         if len(self.lookup_field) != 1:

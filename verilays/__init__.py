@@ -163,8 +163,8 @@ def _postgres(tool_name: str | None = None, *, table: str, db: str | None = None
     """The worker reads the database's URL from VERILAYS_POSTGRES and checks the row with pg_row_matches.
 
     db: only when the agent writes to more than one database; db="crm" reads VERILAYS_POSTGRES_CRM instead.
-    url_env: the variable the agent already connects with; url_env="DATABASE_URL" reads DATABASE_URL instead.
-    Only the name is saved, never the URL.
+    url_env: the NAME of the variable the agent already connects with, not its value:
+    url_env="DATABASE_URL" reads DATABASE_URL instead. Only the name is saved, never the URL.
 
     lookup_field: "id", or {"id": "booking_id"} when the tool returns (or takes) the id under another name.
     fields_to_compare: ["room"] when the argument and the column share a name,

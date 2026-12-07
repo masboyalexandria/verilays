@@ -240,6 +240,8 @@ def test_saved_check_fills_missing_keys_and_drops_unknown_ones():
     ({"deadline": "5 min"}, "deadline must look like '10s', '5m' or '1h'"),
     ({"duplicate_window": "1d"}, "deadline must look like '10s', '5m' or '1h'"),
     ({"url_env": "DATABASE_URL"}, "pass db or url_env, not both"),
+    ({"db": None, "url_env": "postgresql://u:secret@host/shop"},
+     "url_env is the variable's name, like 'DATABASE_URL', not the URL"),
 ])
 def test_action_postgres_with_a_bad_setting_still_runs_the_tool_unchecked(db, caplog, bad, message):
     args = {"db": "shop", "table": "orders", "lookup_field": "id", "fields_to_compare": [], **bad}
