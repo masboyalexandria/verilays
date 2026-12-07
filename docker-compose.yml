@@ -11,6 +11,19 @@ services:
       test: ["CMD", "pg_isready", "-U", "verilays"]
       interval: 2s
 
+  # The MySQL the MySQL-check tests write to (the action store stays Postgres).
+  mysql:
+    image: mysql:8
+    environment:
+      MYSQL_USER: verilays
+      MYSQL_PASSWORD: verilays
+      MYSQL_DATABASE: verilays
+      MYSQL_ROOT_PASSWORD: verilays
+    ports: ["55306:3306"]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uverilays", "-pverilays"]
+      interval: 2s
+
   postgres-main:
     image: postgres:16
     environment:

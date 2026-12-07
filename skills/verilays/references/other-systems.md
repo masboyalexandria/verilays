@@ -1,5 +1,5 @@
 ---
-description: A tool that writes to anything other than Postgres, such as a calendar, a booking or CRM API, or another database.
+description: A tool that writes to anything other than Postgres or MySQL, such as a calendar, a booking or CRM API, or another database.
 ---
 
 # A tool that writes anywhere else
@@ -36,4 +36,4 @@ The client calls above are placeholders. Fetch the system's current API docs, an
 ## Tell the person
 
 - **A custom check stores the tool's arguments and its result in the action store,** because Verilays can't tell what the check reads. If a tool takes something sensitive, like a card number or a token, say so before wrapping it.
-- **If the system is one many agents use** (Google Calendar, Cal.com, Calendly, a reservation API, MySQL), this check could become a built-in one, so nobody has to write it again. `CONTRIBUTING.md` explains how, or they can open an issue.
+- **If the system is one many agents use** (Google Calendar, Cal.com, Calendly, a reservation API, MongoDB), this check could become a built-in one, so nobody has to write it again. `CONTRIBUTING.md` explains how, or they can open an issue.
