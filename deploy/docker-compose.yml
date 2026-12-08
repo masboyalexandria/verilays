@@ -14,7 +14,7 @@ services:
       interval: 2s
 
   verilays-worker:
-    image: ghcr.io/yinoni/verilays:latest   # in production, pin a version: :v0.0.5
+    image: ghcr.io/yinoni/verilays:latest   # in production, pin a version: :v0.0.9
     command: verilays worker --every 10
     environment:
       VERILAYS_DSN: postgresql://verilays:verilays@postgres:5432/verilays   # the postgres service above
