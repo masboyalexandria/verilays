@@ -6,6 +6,7 @@ import dataclasses
 import datetime
 import functools
 import inspect
+import json
 import logging
 import re
 import threading
@@ -145,6 +146,51 @@ def _check_now(name, system, check, verify, row):
     elif last is None:
         log.warning("%s not checked right away: the check took longer than %ss", name, CHECK_NOW_SECONDS)
     return {**outcome, "evidence": last.evidence if last else {}}
+
+
+_STATUS_TEXT = {"confirmed": "confirmed", "not_confirmed_yet": "not confirmed yet",
+                "looks_wrong": "looks wrong, not final"}
+
+
+def summary() -> str | None:
+    """The run's check_now outcomes as one note for the LLM, or None when there are none.
+
+    Empties the run's list, so each outcome is sent once. Shows what the tool was asked to write, never
+    what the database holds: a value read back could carry instructions to the LLM.
+    """
+    checks = _checks.get()
+    if not checks:
+        return None
+    outcomes = checks.copy()
+    checks.clear()
+    lines = []
+    for outcome in outcomes:
+        try:
+            lines.append(_describe_outcome(outcome))
+        except Exception as e:
+            log.warning("check_now outcome left out of the summary: %r (%r)", outcome, e)
+    if not lines:
+        return None
+    return "[Verilays, automatic check, not from the user]\n" + "\n".join(lines)
+
+
+def _describe_outcome(outcome):
+    """book (id 42): looks wrong, not final: time expected "19:00", differs"""
+    evidence = outcome["evidence"]
+    key = evidence.get("key") or {}
+    key_text = ", ".join(f"{field} {value}" for field, value in key.items())
+    name = f"{outcome['tool']} ({key_text})" if key_text else outcome["tool"]
+    status_text = _STATUS_TEXT[outcome["status"]]
+    line = f"{name}: {status_text}"
+    diff = evidence.get("diff") or {}
+    if outcome["status"] == "looks_wrong" and diff:
+        fields = []
+        for field, values in diff.items():
+            expected = json.dumps(values["expected"], default=str)
+            fields.append(f"{field} expected {expected}, differs")
+        line += ": " + "; ".join(fields)
+    return line
+
 
 def _current_trace_ids():
     """The caller's OTel/Langfuse (trace id, span id), or (None, None) when the tool runs outside a trace.
