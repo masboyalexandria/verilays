@@ -64,7 +64,7 @@ The worker's verdict comes later. To let the agent hear "this looks wrong" in th
 - Add `check_now=True` to the tool's decorator. The tool's check also runs right after it returns. Its return value doesn't change.
 - **LangChain `create_agent`:** add `middleware=[verilays.langgraph.Summary()]`, and install `verilays[langgraph]`. That's all: before each model call, it adds a note such as `book (id 42): looks wrong, not final: room expected 4, differs`.
 - **A hand-built LangGraph graph, or the person's own agent loop:** call `verilays.start_run()` right before each `graph.invoke(...)` or before the loop, in the code that handles the request. Not once at startup, and not inside the graph: a list created there doesn't reach the tools. Then add the note before each model call: `verilays.langgraph.summary_node` as a node between the tools and the model, or `note = verilays.summary()` in the loop.
-- The process that runs the agent needs `VERILAYS_POSTGRES` (or `VERILAYS_MYSQL`) too, since the check runs there.
+- The check runs in the agent's process, so it needs the database URL there too. A tool with `url_env=` (such as `url_env="DATABASE_URL"`) already has it: the check reads the variable the agent connects with, and nothing needs adding. Otherwise, set `VERILAYS_POSTGRES` or `VERILAYS_MYSQL` (or `_<DB>` for `db=`) in the agent's environment too.
 
 ### 5. Run the worker
 
