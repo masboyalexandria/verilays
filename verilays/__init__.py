@@ -1,13 +1,20 @@
+import asyncio
+import collections
+import concurrent.futures
+import contextvars
 import dataclasses
 import datetime
 import functools
 import inspect
 import logging
 import re
+import threading
+import time
 from collections.abc import Callable
 
 from verilays import store
-from verilays.checks import CHECKER_VERSION, by_column, check_with_finder
+from verilays.checks import CHECKER_VERSION, CheckResult, ConfigError, by_column, check_with_finder
+from verilays.systems import SYSTEMS
 from verilays.systems.google_calendar import GoogleCalendarCheck
 from verilays.systems.mysql import MySQLCheck
 from verilays.systems.postgres import PostgresCheck
@@ -53,10 +60,91 @@ def _record(type, system, arguments, result, deadline, status="pending", error=N
         arguments = {k: v for k, v in arguments.items() if k in saved_names}
         result = {lookup: result[lookup]} if isinstance(result, dict) and lookup in result else None
     try:
-        store.insert_action(_dsn, type, system, arguments, result, deadline, status=status,
-                            error=error, check=check, run_id=run_id, span_id=span_id)
+        return store.insert_action(_dsn, type, system, arguments, result, deadline, status=status,
+                                   error=error, check=check, run_id=run_id, span_id=span_id)
     except Exception as e:
         log.warning("insert record error: %s", e)
+
+# The outcomes of this run's check_now tools, read by the note the LLM gets next. None: no run collects them.
+_checks = contextvars.ContextVar("verilays_checks", default=None)
+_warned_no_run = set()
+
+# How long check_now looks for the write; one that lands later is not_confirmed_yet, and the worker still finds it.
+CHECK_NOW_SECONDS = 2
+CHECK_NOW_INTERVAL_SECONDS = 0.2
+
+# check_now's connections, one dict per system (URL → connection), kept for the whole process.
+# A system's checks take turns on its lock, since a connection isn't safe to use from two threads at once.
+# shortcut: a lock per system, so a stuck database delays the system's other databases; a lock per URL if that bites.
+_connections = collections.defaultdict(dict)
+_locks = collections.defaultdict(threading.Lock)
+# Runs each check, so a stuck one can't hold the tool past CHECK_NOW_SECONDS: it finishes in the background.
+_check_pool = concurrent.futures.ThreadPoolExecutor(max_workers=8, thread_name_prefix="verilays-check-now")
+
+
+def _run_checks(name):
+    """The run's list to add this tool's outcome to, or None (with a warning, once per tool) when no run collects."""
+    checks = _checks.get()
+    if checks is None and name not in _warned_no_run:
+        _warned_no_run.add(name)
+        log.warning("%s has check_now but isn't checked right away: no run collects the outcomes", name)
+    return checks
+
+
+def _verify_once(system, check, verify, row):
+    if verify is not None:
+        return verify(row["params"], row["result"], row)
+    connections = _connections[system]
+    with _locks[system]:
+        try:
+            return SYSTEMS[system](check, connections)(row["params"], row["result"], row)
+        finally:
+            # A worker skips a database that failed until its next pass; here the next try reconnects.
+            for url in [url for url, conn in connections.items() if conn is None]:
+                del connections[url]
+
+
+def _check_now(name, system, check, verify, row):
+    """Check the write right after the tool returns, with the worker's check, on the row the worker will read.
+
+    {"tool", "status", "evidence"}, where status is confirmed, looks_wrong (evidence has the diff) or
+    not_confirmed_yet. Nothing is stored: the worker still checks the action and gives the final verdict.
+    Never raises, and never takes much longer than CHECK_NOW_SECONDS: a missing setting, a database
+    that's down or a check that's stuck is not_confirmed_yet, with a warning.
+    """
+    outcome = {"tool": name, "status": "not_confirmed_yet", "evidence": {}}
+    if row is None:  # not recorded; _record already warned why
+        return outcome
+    stop_at = time.monotonic() + CHECK_NOW_SECONDS
+    last, error = None, None
+    while True:
+        future = _check_pool.submit(_verify_once, system, check, verify, row)
+        try:
+            res = future.result(timeout=max(stop_at - time.monotonic(), 0))
+            if not isinstance(res, CheckResult):
+                raise TypeError(f"check returned {res!r}, not a CheckResult")
+        except Exception as e:
+            if not future.done():  # the window ended during this try
+                break
+            if isinstance(e, ConfigError):  # trying again won't help
+                log.warning("%s not checked right away: %s", name, e)
+                return outcome
+            # A dropped connection (say, closed while idle) reconnects on the next try.
+            error = e
+        else:
+            last, error = res, None
+            if res.status == "verified":
+                return {**outcome, "status": "confirmed", "evidence": res.evidence}
+            if res.status == "mismatch":
+                return {**outcome, "status": "looks_wrong", "evidence": res.evidence}
+        if time.monotonic() >= stop_at:
+            break
+        time.sleep(CHECK_NOW_INTERVAL_SECONDS)
+    if error is not None:
+        log.warning("%s not checked right away: %r", name, error)
+    elif last is None:
+        log.warning("%s not checked right away: the check took longer than %ss", name, CHECK_NOW_SECONDS)
+    return {**outcome, "evidence": last.evidence if last else {}}
 
 def _current_trace_ids():
     """The caller's OTel/Langfuse (trace id, span id), or (None, None) when the tool runs outside a trace.
@@ -91,7 +179,7 @@ def _arguments(name, bound, from_state):
 
 def _action(tool_name: str | None = None, *, system: str, verify: Callable | None = None, check: dict | None = None,
            deadline: str = "1m", from_state: bool = False,
-           saved_fields: tuple[str, tuple[str, ...]] | None = None) -> Callable:
+           saved_fields: tuple[str, tuple[str, ...]] | None = None, check_now: bool = False) -> Callable:
     """With check (saved in the row), the worker needs no app code; without it, verify is required.
 
     tool_name: the function's name when left out; pass it when the agent knows the tool by another name.
@@ -100,6 +188,8 @@ def _action(tool_name: str | None = None, *, system: str, verify: Callable | Non
 
     from_state: read the checked fields from the first argument (a LangGraph node's state).
     saved_fields: the lookup name and the argument names to keep for a finder-based check.
+    check_now: also check the write right after the tool returns, for the run's note to the LLM (see _check_now).
+    The tool's return value doesn't change.
     """
     deadline = parse_duration(deadline)
     if check is None:
@@ -126,8 +216,11 @@ def _action(tool_name: str | None = None, *, system: str, verify: Callable | Non
                     _record(name, system, arguments, None, deadline, status="failed", error=repr(e),
                             check=check, run_id=run_id, span_id=span_id, saved_fields=saved_fields)
                     raise
-                _record(name, system, arguments, result, deadline, check=check, run_id=run_id,
-                        span_id=span_id, saved_fields=saved_fields)
+                row = _record(name, system, arguments, result, deadline, check=check, run_id=run_id,
+                              span_id=span_id, saved_fields=saved_fields)
+                if check_now and (checks := _run_checks(name)) is not None:
+                    # In a thread: the check blocks, and the event loop must keep running other calls.
+                    checks.append(await asyncio.to_thread(_check_now, name, system, check, verify, row))
                 return result
         else:
             @functools.wraps(fn)
@@ -142,8 +235,10 @@ def _action(tool_name: str | None = None, *, system: str, verify: Callable | Non
                     _record(name, system, arguments, None, deadline, status="failed", error=repr(e),
                             check=check, run_id=run_id, span_id=span_id, saved_fields=saved_fields)
                     raise
-                _record(name, system, arguments, result, deadline, check=check, run_id=run_id,
-                        span_id=span_id, saved_fields=saved_fields)
+                row = _record(name, system, arguments, result, deadline, check=check, run_id=run_id,
+                              span_id=span_id, saved_fields=saved_fields)
+                if check_now and (checks := _run_checks(name)) is not None:
+                    checks.append(_check_now(name, system, check, verify, row))
                 return result
 
         return wrapper
@@ -160,7 +255,7 @@ def _leave_unchecked(fn, tool_name, error):
 def _postgres(tool_name: str | None = None, *, table: str, db: str | None = None, url_env: str | None = None,
               lookup_field: str | dict, fields_to_compare: list[str] | dict | None = None,
               deadline: str = "1m", duplicate_window: str = "1m", exists: bool = True,
-              expected: dict | None = None, from_state: bool = False) -> Callable:
+              expected: dict | None = None, from_state: bool = False, check_now: bool = False) -> Callable:
     """The worker reads the database's URL from VERILAYS_POSTGRES and checks the row with pg_row_matches.
 
     db: only when the agent writes to more than one database; db="crm" reads VERILAYS_POSTGRES_CRM instead.
@@ -175,6 +270,7 @@ def _postgres(tool_name: str | None = None, *, table: str, db: str | None = None
     exists=False: for a delete tool, verified once the row with lookup_field is gone.
     expected: {"status": "cancelled"} for values the tool sets that aren't its arguments;
     a field in both fields_to_compare and expected is checked against expected.
+    check_now: also check the write right after the tool returns, for the run's note to the LLM.
     """
     if fields_to_compare is None:
         fields_to_compare = []
@@ -189,7 +285,7 @@ def _postgres(tool_name: str | None = None, *, table: str, db: str | None = None
         return lambda fn: _leave_unchecked(fn, tool_name, error)
 
     record = _action(tool_name, system="postgres", check=dataclasses.asdict(check), deadline=deadline,
-                     from_state=from_state)
+                     from_state=from_state, check_now=check_now)
 
     return _require_arguments(record, tool_name, check.fields_to_compare.values(), from_state)
 
@@ -197,7 +293,7 @@ def _postgres(tool_name: str | None = None, *, table: str, db: str | None = None
 def _mysql(tool_name: str | None = None, *, table: str, db: str | None = None, url_env: str | None = None,
            lookup_field: str | dict, fields_to_compare: list[str] | dict | None = None,
            deadline: str = "1m", duplicate_window: str = "1m", exists: bool = True,
-           expected: dict | None = None, from_state: bool = False) -> Callable:
+           expected: dict | None = None, from_state: bool = False, check_now: bool = False) -> Callable:
     """The worker reads the database's URL from VERILAYS_MYSQL and checks the row with mysql_row_matches.
 
     db: only when the agent writes to more than one database; db="crm" reads VERILAYS_MYSQL_CRM instead.
@@ -212,6 +308,7 @@ def _mysql(tool_name: str | None = None, *, table: str, db: str | None = None, u
     exists=False: for a delete tool, verified once the row with lookup_field is gone.
     expected: {"status": "cancelled"} for values the tool sets that aren't its arguments;
     a field in both fields_to_compare and expected is checked against expected.
+    check_now: also check the write right after the tool returns, for the run's note to the LLM.
     """
     if fields_to_compare is None:
         fields_to_compare = []
@@ -226,13 +323,14 @@ def _mysql(tool_name: str | None = None, *, table: str, db: str | None = None, u
         return lambda fn: _leave_unchecked(fn, tool_name, error)
 
     record = _action(tool_name, system="mysql", check=dataclasses.asdict(check), deadline=deadline,
-                     from_state=from_state)
+                     from_state=from_state, check_now=check_now)
 
     return _require_arguments(record, tool_name, check.fields_to_compare.values(), from_state)
 
 
 def _google_calendar(tool_name: str | None = None, *, calendar: str | None = None, lookup_field: str | None = None,
-                     fields_to_compare: list[str] | dict, deadline: str = "1m", from_state: bool = False) -> Callable:
+                     fields_to_compare: list[str] | dict, deadline: str = "1m", from_state: bool = False,
+                     check_now: bool = False) -> Callable:
     """The worker reads the calendar's id from VERILAYS_GOOGLE_CALENDAR and checks the event in it.
 
     calendar: only when the agent books into more than one calendar; calendar="support" reads
@@ -242,6 +340,7 @@ def _google_calendar(tool_name: str | None = None, *, calendar: str | None = Non
     fields_to_compare: ["start", "attendee_email"] when the arguments share the event fields' names,
     {"start": "start_time"} (event field: argument) when they don't.
     The fields: start, end, title, attendee_email, attendee_name.
+    check_now: also check the event right after the tool returns, for the run's note to the LLM.
     """
     # Fail open: a mistake here must not break the tool, only leave it unchecked.
     try:
@@ -253,7 +352,7 @@ def _google_calendar(tool_name: str | None = None, *, calendar: str | None = Non
 
     compared_arguments = tuple(check.fields_to_compare.values())
     record = _action(tool_name, system="google_calendar", check=dataclasses.asdict(check), deadline=deadline,
-                     from_state=from_state, saved_fields=(check.lookup_field, compared_arguments))
+                     from_state=from_state, saved_fields=(check.lookup_field, compared_arguments), check_now=check_now)
 
     return _require_arguments(record, tool_name, compared_arguments, from_state)
 
@@ -273,15 +372,17 @@ def _require_arguments(record, tool_name, compared_arguments, from_state=False):
 
 def _custom(tool_name: str | None = None, *, find: Callable | None = None,
             lookup_field: str | dict | None = None, fields_to_compare: list[str] | dict | None = None,
-            verify: Callable | None = None, system: str = "custom", deadline: str = "1m") -> Callable:
+            verify: Callable | None = None, system: str = "custom", deadline: str = "1m",
+            check_now: bool = False) -> Callable:
     """Look up a dict by key in the app and compare fields with the tool's arguments.
 
     lookup_field takes its value from the result first, then the arguments. Use
     fields_to_compare={"record_field": "argument"} when the names differ.
     Load the module with --app so the worker can call find or verify.
+    check_now: also run the check right after the tool returns, for the run's note to the LLM.
     """
     if find is None and lookup_field is None and fields_to_compare is None:
-        return _action(tool_name, system=system, verify=verify, deadline=deadline)
+        return _action(tool_name, system=system, verify=verify, deadline=deadline, check_now=check_now)
 
     try:
         if verify is not None or not callable(find):
@@ -305,7 +406,7 @@ def _custom(tool_name: str | None = None, *, find: Callable | None = None,
     [lookup_name] = lookup.values()
     compared_arguments = tuple(compare.values())
     record = _action(tool_name, system=system, verify=check_with_finder(find, lookup_name, compare),
-                     deadline=deadline, saved_fields=(lookup_name, compared_arguments))
+                     deadline=deadline, saved_fields=(lookup_name, compared_arguments), check_now=check_now)
     return _require_arguments(record, tool_name, compared_arguments)
 
 
