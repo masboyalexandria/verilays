@@ -88,7 +88,8 @@ def _run_checks(name):
     checks = _checks.get()
     if checks is None and name not in _warned_no_run:
         _warned_no_run.add(name)
-        log.warning("%s has check_now but isn't checked right away: no run collects the outcomes", name)
+        log.warning("%s has check_now but isn't checked right away: no run collects the outcomes "
+                    "(add verilays.langgraph.Summary(), or call verilays.start_run() before your own agent loop)", name)
     return checks
 
 
@@ -148,21 +149,31 @@ def _check_now(name, system, check, verify, row):
     return {**outcome, "evidence": last.evidence if last else {}}
 
 
+def start_run() -> None:
+    """Collect the check_now outcomes of the run that starts next, for summary().
+
+    For your own agent loop, or a hand-built LangGraph graph: call it before the loop, or before
+    graph.invoke, so every step adds to this one list. A list created inside a graph step stays in that step.
+    """
+    _checks.set([])
+
+
 _STATUS_TEXT = {"confirmed": "confirmed", "not_confirmed_yet": "not confirmed yet",
                 "looks_wrong": "looks wrong, not final"}
 
 
-def summary() -> str | None:
+def summary(outcomes: list | None = None) -> str | None:
     """The run's check_now outcomes as one note for the LLM, or None when there are none.
 
-    Empties the run's list, so each outcome is sent once. Shows what the tool was asked to write, never
-    what the database holds: a value read back could carry instructions to the LLM.
+    Without outcomes, reads the run's list and empties it, so each outcome is sent once. Shows what the
+    tool was asked to write, never what the database holds: a value read back could carry instructions to the LLM.
     """
-    checks = _checks.get()
-    if not checks:
-        return None
-    outcomes = checks.copy()
-    checks.clear()
+    if outcomes is None:
+        checks = _checks.get()
+        if not checks:
+            return None
+        outcomes = checks.copy()
+        checks.clear()
     lines = []
     for outcome in outcomes:
         try:
@@ -478,6 +489,13 @@ class _LangGraph:
     postgres = staticmethod(functools.partial(_postgres, from_state=True))
     mysql = staticmethod(functools.partial(_mysql, from_state=True))
     google_calendar = staticmethod(functools.partial(_google_calendar, from_state=True))
+
+    def __getattr__(self, name):
+        # Summary and summary_node import langchain, an optional dependency: loaded on first use.
+        if name in ("Summary", "summary_node"):
+            from verilays import langgraph_summary
+            return getattr(langgraph_summary, name)
+        raise AttributeError(name)
 
 
 langgraph = _LangGraph()

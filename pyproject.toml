@@ -21,12 +21,15 @@ langfuse = ["langfuse>=3"]
 otel = ["opentelemetry-sdk>=1.45.2", "opentelemetry-exporter-otlp-proto-http>=1.45.2"]
 # `verilays mcp`: a read-only MCP server over the action store.
 mcp = ["mcp>=2.3"]
+# verilays.langgraph.Summary(): the check_now note before each model call in a LangGraph agent.
+langgraph = ["langchain>=1"]
 
 [project.scripts]
 verilays = "verilays.cli:main"
 
 [dependency-groups]
 dev = [
+    "langchain>=1",
     "opentelemetry-exporter-otlp-proto-http>=1.45.2",
     "opentelemetry-sdk>=1.45.2",
     "pytest>=8",
