@@ -110,6 +110,8 @@ One table, `verilays_actions`, created by `verilays.init()` with `CREATE TABLE I
 
 Workers claim due rows with `FOR UPDATE SKIP LOCKED`, so several can run safely; one is the normal setup.
 
+A second table, `verilays_checker_state`, holds one row: `last_check_cycle_at` (the worker heartbeat, written every pass), `stall_started_at` and `stall_alerted` (the current stall episode). A pending action past its late deadline by `VERILAYS_STALL_THRESHOLD` (default `5m`) means the checker stopped finishing work, so one `checker_stalled` webhook event fires per episode; the heartbeat splits "worker stopped" from "checks keep failing". `verilays stall-check` runs the evaluation outside the worker process, since a stall check inside the worker dies with it.
+
 ## Invariants
 
 - Verilays breaking (store down, check bug) never breaks the tool: catch, log a warning, continue.

@@ -7,7 +7,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 import verilays
-from verilays import otel, webhook
+from verilays import otel, stall, webhook
 from verilays.checks import CHECKER_VERSION, CheckResult, ConfigError, DatabaseDown
 from verilays.platforms import PLATFORMS
 from verilays.systems import SYSTEMS
@@ -90,6 +90,9 @@ def run_once(now=None):
     A check that raises keeps the row's status until its late deadline, then expired.
     With VERILAYS_WEBHOOK_URL set, every final failure is then sent there once (see _notify).
     With an OTLP exporter set, every final verdict in a trace is then sent as a span once (see _export_spans).
+    Each pass also writes the worker heartbeat and evaluates the stall state (see stall.py):
+    a pending action far past its late deadline alerts once per stall episode, because a
+    checker that stopped produces no verdicts, and no verdicts look like a pass.
     """
     # A row that stays pending must not come back in this pass, so each batch starts after the last one.
     after = (datetime.datetime.min.replace(tzinfo=datetime.timezone.utc), uuid.UUID(int=0))
@@ -104,6 +107,7 @@ def run_once(now=None):
                 # Its own transaction, or every batch below would nest inside it and keep its locks.
                 with conn.transaction():
                     now = conn.execute("SELECT now()").fetchone()["now"]
+            _record_cycle(conn, now)
             while True:
                 # The row locks are held until the batch commits, so a second worker skips these rows.
                 with conn.transaction():
@@ -128,6 +132,7 @@ def run_once(now=None):
             webhook_url = os.environ.get(webhook.ENV)
             if webhook_url:
                 _notify(conn, now, webhook_url)
+            _check_stall(conn, now, webhook_url)
             if exporter:
                 _export_spans(conn, now, exporter)
     finally:
@@ -138,6 +143,33 @@ def run_once(now=None):
             _flush(platform)
         if exporter:
             exporter.shutdown()
+
+
+def _record_cycle(conn, now):
+    # The heartbeat is what tells a stopped worker from a running one whose checks keep
+    # failing (see stall.py). Its own transaction, so a failed batch can't roll it back;
+    # a failed heartbeat write must not stop the pass either.
+    try:
+        with conn.transaction():
+            stall.record_cycle(conn, now)
+    except Exception as e:
+        log.warning("worker heartbeat not written this pass: %r", e)
+
+
+def _check_stall(conn, now, webhook_url):
+    # Opportunistic: a running worker clears its own episode once the backlog drains.
+    # Detecting a stopped worker is the separate `verilays stall-check` command's job,
+    # since this code doesn't run when the worker is down. Never stops the pass.
+    try:
+        threshold = stall.threshold_from_env()
+    except Exception as e:
+        log.warning("stall threshold not read, stall check skipped this pass: %r", e)
+        return
+    try:
+        with conn.transaction():
+            stall.check_and_alert(conn, now, threshold, webhook_url)
+    except Exception as e:
+        log.warning("stall check failed this pass: %r", e)
 
 
 def _check_row(conn, row, now, connections, platforms=()):

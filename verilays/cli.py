@@ -8,8 +8,11 @@ import threading
 from pathlib import Path
 
 import click
+import psycopg
+from psycopg.rows import dict_row
 
 import verilays
+from verilays import stall, store, webhook
 from verilays.mcp import serve
 from verilays.report import report as build_report
 from verilays.worker import retry_check_errors, run_every, run_once
@@ -85,6 +88,48 @@ def report():
     if "VERILAYS_DSN" not in os.environ:
         raise click.ClickException("no DSN: set VERILAYS_DSN to the action store's URL")
     click.echo(build_report(os.environ["VERILAYS_DSN"]))
+
+
+@main.command("stall-check")
+@env_file_option
+@click.option("--threshold", help="How far past the late deadline the oldest pending action may get"
+                                  " before it counts as a stall (default: VERILAYS_STALL_THRESHOLD, else 5m).")
+@click.option("--test", is_flag=True, help="Send a test checker_stalled event to the webhook and exit,"
+                                           " to prove the delivery path without a real stall.")
+def stall_check(threshold, test):
+    """Alert once when the checker itself has stopped. Run it outside the worker (cron, a
+    scheduler, the API process): a stall check inside the worker dies with the worker.
+    Exits 1 while stalled, 0 when healthy."""
+    if "VERILAYS_DSN" not in os.environ:
+        raise click.ClickException("no DSN: set VERILAYS_DSN to the action store's URL")
+    try:
+        limit = verilays.parse_duration(threshold) if threshold else stall.threshold_from_env()
+    except ValueError as e:
+        raise click.ClickException(str(e))
+    url = os.environ.get(webhook.ENV)
+    if test:
+        if not url:
+            raise click.ClickException(f"no webhook: set {webhook.ENV} to send the test event to")
+        try:
+            webhook.send_stall(url, stall.test_event(limit))
+        except Exception as e:
+            raise click.ClickException(f"test event not delivered: {e}")
+        click.echo("test checker_stalled event delivered")
+        return
+    # A store created before the stall alert has no state table yet; creating it here keeps
+    # stall-check working against one without waiting for the worker's next init.
+    store.create_table(os.environ["VERILAYS_DSN"])
+    with psycopg.connect(os.environ["VERILAYS_DSN"], row_factory=dict_row) as conn:
+        with conn.transaction():
+            now = conn.execute("SELECT now()").fetchone()["now"]
+        with conn.transaction():
+            state = stall.check_and_alert(conn, now, limit, url)
+    if state["stalled"]:
+        click.echo(f"checker stalled: {state['overdue_count']} overdue action(s), oldest"
+                   f" {state['oldest_overdue_seconds']}s past its late deadline"
+                   f" ({state['likely_cause']})")
+        raise SystemExit(1)
+    click.echo("checker healthy: no action is past its late deadline by the threshold")
 
 
 @main.command("mcp")

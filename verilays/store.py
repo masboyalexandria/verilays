@@ -49,6 +49,17 @@ ADD_OTEL_EXPORTED = """
 ALTER TABLE verilays_actions ADD COLUMN IF NOT EXISTS otel_exported boolean NOT NULL DEFAULT false
 """
 
+# One row: when the worker last ran a check cycle, and the current stall episode (see stall.py).
+# Stores created before the stall alert existed get the table on the next init.
+CREATE_CHECKER_STATE = """
+CREATE TABLE IF NOT EXISTS verilays_checker_state (
+    id int PRIMARY KEY CHECK (id = 1),
+    last_check_cycle_at timestamptz,
+    stall_started_at timestamptz,
+    stall_alerted boolean NOT NULL DEFAULT false
+)
+"""
+
 # Non-JSON values (dates, Decimals, ...) are stored as their str().
 _jsonb = partial(Jsonb, dumps=partial(json.dumps, default=str))
 
@@ -60,6 +71,7 @@ def create_table(dsn):
             conn.execute(CREATE_INDEX)
             conn.execute(ADD_CHECKER_VERSION)
             conn.execute(ADD_OTEL_EXPORTED)
+            conn.execute(CREATE_CHECKER_STATE)
     except Exception as e:
         log.warning("failed to create verilays tables: %s", e)
 

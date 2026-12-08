@@ -68,6 +68,13 @@ SUMMARY_DESCRIPTION = (
     " mismatch or verified before their deadline, and missing or mismatch inside their late window);"
     " a mismatch here may still turn verified, and a missing or mismatch in its late window may still"
     " turn verified_late, so neither is broken yet."
+    " While the checker is stalled, still_checking also carries oldest_overdue (how long the oldest"
+    " pending action has waited past the point where checking should have finished), overdue_count,"
+    " and checker_heartbeat_age (how long since the worker last ran a check cycle; null when it"
+    " never has). A heartbeat age as old as oldest_overdue means the worker stopped cycling; a"
+    " fresh heartbeat with a growing oldest_overdue means the checks themselves keep failing, for"
+    " example the checked database is down. Either way the checker is not producing verdicts, so"
+    " say that instead of reporting a clean window. These three keys are absent when healthy."
     " systems: where the tool's actions were checked (postgres, google_calendar, or a custom check's"
     " system name)."
     " When you report to the user: lead with each tool's needs_attention and compare it with"
@@ -136,9 +143,11 @@ def list_actions(dsn, status=None, tool=None, run_id=None, since=None, include_p
 
 def summary(dsn, since=None):
     """{tool: {"needs_attention": {status: {"count", "oldest", "by_field"?}}, "verified": n,
-    "verified_late": n, "still_checking": {status: n}, "systems": [...],
-    "previous_window"?: {status: n}}}, each action counted once. by_field is there only for
-    diffs; previous_window only with since."""
+    "verified_late": n, "still_checking": {status: n, "oldest_overdue"?, "overdue_count"?,
+    "checker_heartbeat_age"?}, "systems": [...], "previous_window"?: {status: n}}}, each action
+    counted once. by_field is there only for diffs; previous_window only with since; the three
+    stall keys only while that tool's oldest pending action is past its late deadline by the
+    stall threshold."""
     if since is None:
         where, current, values = "TRUE", "TRUE", {}
     else:
@@ -197,6 +206,28 @@ def summary(dsn, since=None):
             values,
         ).fetchall()
 
+        # The stall signal per tool: the oldest pending action past its late deadline
+        # (deadline_at + (deadline_at - created_at)). Age is measured from the late deadline,
+        # because inside the late window a pending action is legitimately still being checked.
+        overdue_rows = conn.execute(
+            "SELECT a.action_type AS tool, count(*) AS n,"
+            " now() - min(a.deadline_at + (a.deadline_at - a.created_at)) AS age"
+            " FROM verilays_actions a"
+            " WHERE a.status = 'pending'"
+            "  AND a.deadline_at + (a.deadline_at - a.created_at) <= now()"
+            " GROUP BY a.action_type",
+        ).fetchall()
+        # The worker heartbeat splits "checker stopped" from "checks keep failing".
+        # Stores created before the stall alert have no state table yet; treat as never ran.
+        heartbeat = None
+        if conn.execute("SELECT to_regclass('verilays_checker_state') AS t").fetchone()["t"]:
+            row = conn.execute(
+                "SELECT last_check_cycle_at, now() - last_check_cycle_at AS age"
+                " FROM verilays_checker_state WHERE id = 1"
+            ).fetchone()
+            if row and row["last_check_cycle_at"]:
+                heartbeat = row["age"]
+
     tools = {}
     for row in rows:
         if row["tool"] not in tools:
@@ -223,7 +254,23 @@ def summary(dsn, since=None):
             "failing_since_at": started.isoformat() if started else None,
             "example_action_id": str(row["example"]),
         }
+    threshold = _stall_threshold()
+    for row in overdue_rows:
+        # Only while stalled: an overdue age under the threshold is a slow check, not a stall,
+        # and a healthy summary must not read as one.
+        if row["tool"] in tools and row["age"] >= threshold:
+            still = tools[row["tool"]]["still_checking"]
+            still["oldest_overdue"] = _ago(row["age"])
+            still["overdue_count"] = row["n"]
+            still["checker_heartbeat_age"] = _ago(heartbeat) if heartbeat is not None else None
     return tools
+
+
+def _stall_threshold():
+    """The same stall threshold the alert uses, so the summary and the alert agree."""
+    from verilays import stall
+
+    return stall.threshold_from_env()
 
 
 def _ago(age):

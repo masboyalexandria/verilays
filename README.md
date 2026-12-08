@@ -227,6 +227,47 @@ It sends `missing`, `mismatch`, `ambiguous` and `expired`, once each, only when 
 
 The body's `text` explains what happened in plain sentences, so a Slack incoming webhook shows it as the message. The other fields are for code: `action_id`, `tool_name`, `status`, `checker_version`, `evidence`, `error`, the saved `params` and `result`, and `run_id` and `span_id` (`null` when the tool ran outside a trace). If the webhook is down, the worker logs a warning and tries again on its next pass. An alert can arrive twice, so use `action_id` to skip one you've already seen.
 
+#### If the checker itself stops
+
+If the worker crashes, a deploy breaks it, or its scheduler is off, no verdicts arrive — and no verdicts look exactly like everything passing. So Verilays also alerts on expected work: an action still `pending` well past the point where checking should have finished (its late deadline, twice the deadline from when it ran) can only mean the checker is not finishing its work.
+
+When the oldest such action crosses the threshold (`VERILAYS_STALL_THRESHOLD`, default `5m`), the webhook gets one `checker_stalled` event per stall, not one per action:
+
+```json
+{"event": "checker_stalled", "test": false, "text": "The Verilays checker looks stopped: …",
+ "overdue_count": 3, "oldest_overdue_seconds": 412, "threshold_seconds": 300,
+ "stall_started_at": "2026-12-09T12:00:00+00:00", "last_check_cycle_at": "2026-12-09T11:52:00+00:00",
+ "likely_cause": "worker_not_cycling", "checker_version": "0.0.9"}
+```
+
+`likely_cause` splits the two ways checking stops. The worker writes a heartbeat every pass, even when nothing is pending: a stale heartbeat (`worker_not_cycling`) means the worker stopped, while a fresh heartbeat with a growing `oldest_overdue_seconds` (`checks_failing`) means the checks themselves keep failing, for example the checked database is down. The episode clears once no action is past its late deadline any more, so a backlog draining slowly doesn't flap. The MCP `summary` exposes the same signal as `still_checking.oldest_overdue` (with `overdue_count` and `checker_heartbeat_age`) while stalled, and nothing when healthy, so an assistant can say "the checker looks stopped" instead of reporting a clean window.
+
+A stall check inside the worker dies with the worker, so run it outside the worker process — cron, a scheduler, the API process:
+
+```
+*/5 * * * * verilays stall-check   # exits 1 while stalled, 0 when healthy
+```
+
+The worker also evaluates the stall state each pass, so a recovered worker clears its own episode once the backlog drains; the separate `stall-check` is what notices when the worker never comes back. One step further: a separate process in the same deploy can still be silently off (a scheduler configured but never executing). Only an external expectation covers that — have `stall-check` ping an outside endpoint each run (a dead man's switch such as a heartbeat monitor), and alert when the ping goes missing.
+
+#### Test your alerting
+
+The stall alert is itself a check that can be missing or misconfigured, and then it reports nothing too. Before trusting it, break it on purpose once, in staging:
+
+1. Stop the verdict worker.
+2. Make one write through a decorated tool, so an action is recorded `pending`.
+3. Wait for the late deadline plus the threshold (with the default 1 minute deadline and `5m` threshold: about 7 minutes), with `verilays stall-check` running on its schedule.
+4. Confirm the `checker_stalled` event arrives at the webhook. If it doesn't, the alerting path — not the checker — is what needs fixing.
+5. Start the worker again and confirm the episode clears once the action gets its verdict.
+
+That break-it test proves detection. To prove only the delivery path, without stopping anything:
+
+```
+verilays stall-check --test
+```
+
+It sends a `checker_stalled` event with `"test": true` to `VERILAYS_WEBHOOK_URL` and records no episode.
+
 ### Ask from an agent (MCP)
 
 `verilays mcp` is a read-only MCP server over the action store, so an agent can ask "what failed?". It runs with [`uv`](https://docs.astral.sh/uv/), which downloads `verilays` from PyPI the first time it starts:

@@ -77,9 +77,70 @@ def payload(row):
 
 def send(url, row):
     """POST the row's payload to url. Raises if the webhook doesn't answer with a 2xx in time."""
+    _post(url, payload(row))
+
+
+def stall_payload(event):
+    """A checker_stalled event: text says what stopped, the other fields are for code.
+
+    event keys: overdue_count, oldest_overdue_seconds, threshold_seconds, stall_started_at,
+    last_check_cycle_at (None when the worker has never run), likely_cause
+    ("worker_not_cycling" or "checks_failing"), checker_version, and test (True for a
+    delivery-path test event, which is not a real stall).
+    """
+    overdue = _duration(event["oldest_overdue_seconds"])
+    if event["test"]:
+        text = ("This is a test checker_stalled event from Verilays, sent to check that stall"
+                " alerts reach this webhook. No stall is happening.")
+    elif event["likely_cause"] == "worker_not_cycling":
+        heartbeat = event["heartbeat_age_seconds"]
+        last_cycle = ("has never run a check cycle" if heartbeat is None
+                      else f"last ran a check cycle {_duration(heartbeat)} ago")
+        text = (f"The Verilays checker looks stopped: {event['overdue_count']} action(s) are still"
+                f" waiting for a verdict, the oldest {overdue} past the point where checking"
+                f" should have finished. The worker {last_cycle}, so it has likely crashed,"
+                " been stopped, or its scheduler is off. Until it runs again, no verdicts"
+                " arrive, and silence looks like everything passed.")
+    else:
+        text = (f"The Verilays checker is running but its checks keep failing:"
+                f" {event['overdue_count']} action(s) are still waiting for a verdict, the"
+                f" oldest {overdue} past the point where checking should have finished, while"
+                f" the worker last ran a check cycle"
+                f" {_duration(event['heartbeat_age_seconds'])} ago. The system being checked"
+                " (for example its database) is the likely cause, not the worker.")
+    return {
+        "event": "checker_stalled",
+        "test": event["test"],
+        "text": text,
+        "overdue_count": event["overdue_count"],
+        "oldest_overdue_seconds": event["oldest_overdue_seconds"],
+        "threshold_seconds": event["threshold_seconds"],
+        "stall_started_at": event["stall_started_at"],
+        "last_check_cycle_at": event["last_check_cycle_at"],
+        "likely_cause": event["likely_cause"],
+        "checker_version": event["checker_version"],
+    }
+
+
+def send_stall(url, event):
+    """POST a checker_stalled event to url. Raises if the webhook doesn't answer 2xx in time."""
+    _post(url, stall_payload(event))
+
+
+def _duration(seconds):
+    """90 → "1m 30s": the two largest units that aren't zero, like the MCP summary's ages."""
+    seconds = max(int(seconds), 0)
+    days, seconds = divmod(seconds, 86400)
+    hours, seconds = divmod(seconds, 3600)
+    minutes, seconds = divmod(seconds, 60)
+    parts = [f"{n}{unit}" for n, unit in ((days, "d"), (hours, "h"), (minutes, "m"), (seconds, "s")) if n]
+    return " ".join(parts[:2] or ["0s"])
+
+
+def _post(url, body):
     # uuids and timestamps are sent as their str().
-    body = json.dumps(payload(row), default=str).encode()
-    request = urllib.request.Request(url, data=body, method="POST",
+    data = json.dumps(body, default=str).encode()
+    request = urllib.request.Request(url, data=data, method="POST",
                                      headers={"Content-Type": "application/json"})
     # urlopen raises HTTPError on a non-2xx answer.
     with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS):
