@@ -1038,9 +1038,14 @@ def test_an_enum_argument_is_compared_by_its_value(bookings, monkeypatch):
     assert only_row(bookings)["status"] == "verified"
 
 
-def test_action_postgres_with_url_env_reads_the_agents_own_variable(bookings, monkeypatch):
+SQLALCHEMY_DSN = DSN.replace("postgresql://", "postgresql+psycopg://", 1)
+
+
+@pytest.mark.parametrize("url", [DSN, SQLALCHEMY_DSN])
+def test_action_postgres_with_url_env_reads_the_agents_own_variable(bookings, monkeypatch, url):
     monkeypatch.delenv("VERILAYS_POSTGRES", raising=False)
-    monkeypatch.setenv("DATABASE_URL", DSN)
+    monkeypatch.setenv("DATABASE_URL", url)
+    verilays.init(url)  # the action store takes the same URL forms
     bookings.execute("INSERT INTO bookings (id, room, start_time) VALUES (7, 4, '10:00')")
 
     @verilays.action.postgres("create_booking", url_env="DATABASE_URL", table="bookings",
@@ -1053,3 +1058,20 @@ def test_action_postgres_with_url_env_reads_the_agents_own_variable(bookings, mo
 
     run_once()
     assert only_row(bookings)["status"] == "verified"
+
+
+def test_unusable_postgres_url_is_a_check_error_without_the_password(bookings, monkeypatch):
+    monkeypatch.delenv("VERILAYS_POSTGRES", raising=False)
+    monkeypatch.setenv("DATABASE_URL", "mysql://u:secret@localhost/shop")
+
+    @verilays.action.postgres("create_booking", url_env="DATABASE_URL", table="bookings",
+                              lookup_field="id", fields_to_compare=["room"])
+    def create_booking(room):
+        return {"id": 7}
+
+    create_booking(room=4)
+    run_once()
+
+    row = only_row(bookings)
+    assert row["status"] == "check_error"
+    assert "secret" not in row["error"]

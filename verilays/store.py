@@ -1,5 +1,6 @@
 import datetime
 import json
+import re
 from enum import Enum
 from functools import partial
 import logging
@@ -8,6 +9,15 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 log = logging.getLogger(__name__)
+
+
+def plain_postgres_url(url):
+    """postgresql+psycopg://… (SQLAlchemy's form, any driver) → postgresql://…, the form libpq reads.
+
+    Any other URL comes back unchanged.
+    """
+    return re.sub(r"^postgres(ql)?\+\w+://", "postgresql://", url)
+
 
 CREATE_TABLE = """
 CREATE TABLE IF NOT EXISTS verilays_actions (
