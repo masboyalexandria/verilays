@@ -4,13 +4,10 @@ Verilays is an early v0, built by two people. We want your help, and we read and
 
 ## What helps most
 
-1. **A check for the system your agent writes to.** Verilays checks Postgres and MySQL today. Booking systems are first on our list:
-   - Google Calendar
+1. **A check for the system your agent writes to.** Verilays checks Postgres, MySQL and Google Calendar today. Booking systems are first on our list:
    - Cal.com and Calendly
    - restaurant and hotel reservation APIs
    - and beyond bookings: MongoDB, CRMs
-
-   Look for issues labelled `good first issue`.
 2. **A failure your agent hit.** Something Verilays missed, or caught. Open an issue with what the agent said and what actually happened. Real cases decide what we build next.
 3. **Bugs.** What you ran, what you expected, and what happened.
 

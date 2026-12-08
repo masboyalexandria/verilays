@@ -4,6 +4,17 @@
 
 An agent's "done" is a self-report. Verilays is an open-source tool that checks your database to see if what the agent claimed actually happened.
 
+![The agent said ok four times. The database has no row, the wrong time, two rows, and a row that moved. Verilays marks each one.](https://raw.githubusercontent.com/yinoni/verilays/main/docs/assets/demo.gif)
+
+**Try it in about a minute.** You need only Docker:
+
+```
+git clone https://github.com/yinoni/verilays && cd verilays
+docker compose run --build --rm demo
+```
+
+**Add it to your agent:**
+
 ```
 pip install verilays
 ```
@@ -51,7 +62,7 @@ docker compose up -d
 docker compose exec verilays-worker verilays report
 ```
 
-The worker runs `ghcr.io/yinoni/verilays:latest`. In production, pin a version, like `:v0.0.5`, in the file. To upgrade: `docker compose pull && docker compose up -d`.
+The worker runs `ghcr.io/yinoni/verilays:latest`. In production, pin a version, like `:v0.0.9`, in the file. To upgrade: `docker compose pull && docker compose up -d`.
 
 To use a Postgres you already run as the store, drop the `postgres` service and point both the worker and your agent at it. Inside the container, `localhost` is the container itself: a database on the host is `host.docker.internal` (on Linux, also add `extra_hosts: ["host.docker.internal:host-gateway"]` to the worker).
 
@@ -107,6 +118,16 @@ def create_order(customer, amount):
     ...
     return {"id": new_id}
 ```
+
+For a Google Calendar event, use `action.google_calendar`:
+
+```python
+@verilays.action.google_calendar(fields_to_compare=["start", "attendee_email"], deadline="2m")
+def book_meeting(start, attendee_email):
+    ...
+```
+
+Give the worker `VERILAYS_GOOGLE_CALENDAR` (the calendar's id) and `GOOGLE_APPLICATION_CREDENTIALS` (a service account's key file; in Docker, mount it into the worker). Share the calendar with that service account. Verilays asks Google for read-only access. `start` needs a timezone, such as `2026-12-01T09:00:00+02:00`. Without an event id, a booking at the wrong time reads as `missing`; to get `mismatch` with the diff, return `{"event_id": ...}` and add `lookup_field="event_id"`.
 
 **A tool that writes more than once**, like an order row and an inventory update: put the decorator on each function that writes, not on the tool. Each write gets its own check, so a stale inventory row shows up even when the order is fine.
 
@@ -278,7 +299,7 @@ Every verdict also records the version of Verilays that produced it (`checker_ve
 
 ## What it doesn't do (yet)
 
-- **Postgres and MySQL checks are built in.** For anything else, write the check yourself (below).
+- **Postgres, MySQL and Google Calendar checks are built in.** For anything else, write the check yourself (below).
 - **It only sees actions that go through a wrapped tool.** If the agent never calls the tool, there's nothing to check.
 - **It checks that the record matches what the agent passed, not whether it was the right action.**
 - **A row that already existed with the same values reads as `verified`.**
@@ -321,13 +342,15 @@ Want to build one yourself? [CONTRIBUTING.md](CONTRIBUTING.md) shows how, and is
 
 ## Demo
 
-Needs only Docker. From a clean checkout:
+Needs only Docker. From a clean checkout (`git clone https://github.com/yinoni/verilays && cd verilays`):
 
 ```
 docker compose run --build --rm demo
 ```
 
 It starts Postgres and runs a booking agent through eight scenarios while the worker checks every 3 seconds. After the 40-second deadline it prints `verilays report`. About a minute in all.
+
+The `connection refused` warning in the output is on purpose: it's the "store down" scenario, where the tool still runs.
 
 | scenario | what the tool does | outcome |
 |---|---|---|

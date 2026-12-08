@@ -23,7 +23,7 @@ def test_compose_refuses_to_start_without_verilays_postgres():
 
 
 def test_readme_downloads_files_that_exist():
-    urls = re.findall(r"raw\.githubusercontent\.com/yinoni/verilays/main/(\S+)", (ROOT / "README.md").read_text())
+    urls = re.findall(r"raw\.githubusercontent\.com/yinoni/verilays/main/([^\s)]+)", (ROOT / "README.md").read_text())
     assert "deploy/docker-compose.yml" in urls
     for path in urls:
         assert (ROOT / path).exists(), path
