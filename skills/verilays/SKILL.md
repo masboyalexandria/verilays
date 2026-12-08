@@ -51,6 +51,13 @@ Show the person the plan before editing: each tool, where it writes, and the che
 ### 4. Wrap the tools
 
 - Put the Verilays decorator directly on the function, under any framework decorator such as `@tool`.
+- **Except a decorator that opens a transaction** (DBOS `@transaction`, Django `@atomic`): put Verilays above it, so the write is committed before `check_now` looks for it.
+
+  ```python
+  @verilays.action.postgres(table="purchases", lookup_field="order_id", fields_to_compare={"order_status": "status"})
+  @DBOS.transaction()
+  def update_purchase_status(order_id, status): ...
+  ```
 - **A tool that writes more than once:** put a decorator on each function it already calls that writes, not on the tool. Each write gets its own check, so a stale inventory row shows up even when the order row is fine. If the writes are inline in the tool's body, don't move them into functions: check the one write the tool's arguments and result can find, and tell the person the others aren't checked.
 - **A relative update** (`stock = stock - 2`) can be checked only for values known in advance, not for the change itself. Tell the person; don't rewrite it.
 - **A tool that neither returns nor takes the record's id** can't be looked up. Leave it unchecked and tell the person; don't change what it returns.
