@@ -34,6 +34,7 @@ def parse_duration(text: str) -> datetime.timedelta:
 
 def init(dsn: str) -> None:
     global _dsn
+    dsn = store.plain_postgres_url(dsn)
     store.create_table(dsn)
     _dsn = dsn
 
