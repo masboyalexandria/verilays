@@ -6,6 +6,7 @@ from functools import partial
 import logging
 
 import psycopg
+from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 log = logging.getLogger(__name__)
@@ -84,12 +85,13 @@ def create_table(dsn):
 
 def insert_action(dsn, action_type, system, params, result, deadline=datetime.timedelta(minutes=1),
                   status="pending", error=None, check=None, run_id=None, span_id=None):
+    """Insert one action and return its row, as the worker reads it."""
     # shortcut: one connection per call; add a pool if tool-call latency shows it.
-    with psycopg.connect(dsn, connect_timeout=5) as conn:
-        conn.execute(
+    with psycopg.connect(dsn, connect_timeout=5, row_factory=dict_row) as conn:
+        return conn.execute(
             """INSERT INTO verilays_actions
                (action_type, system, params, result, status, next_check_at, deadline_at, error, "check", run_id, span_id)
-               VALUES (%s, %s, %s, %s, %s, now(), now() + %s, %s, %s, %s, %s)""",
+               VALUES (%s, %s, %s, %s, %s, now(), now() + %s, %s, %s, %s, %s) RETURNING *""",
             (action_type, system, _jsonb(params), _jsonb(result), status, deadline, error,
              _jsonb(check) if check else None, run_id, span_id),
-        )
+        ).fetchone()

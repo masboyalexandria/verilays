@@ -51,11 +51,27 @@ Show the person the plan before editing: each tool, where it writes, and the che
 ### 4. Wrap the tools
 
 - Put the Verilays decorator directly on the function, under any framework decorator such as `@tool`.
+- **Except a decorator that opens a transaction** (DBOS `@transaction`, Django `@atomic`): put Verilays above it, so the write is committed before `check_now` looks for it.
+
+  ```python
+  @verilays.action.postgres(table="purchases", lookup_field="order_id", fields_to_compare={"order_status": "status"})
+  @DBOS.transaction()
+  def update_purchase_status(order_id, status): ...
+  ```
 - **A tool that writes more than once:** put a decorator on each function it already calls that writes, not on the tool. Each write gets its own check, so a stale inventory row shows up even when the order row is fine. If the writes are inline in the tool's body, don't move them into functions: check the one write the tool's arguments and result can find, and tell the person the others aren't checked.
 - **A relative update** (`stock = stock - 2`) can be checked only for values known in advance, not for the change itself. Tell the person; don't rewrite it.
 - **A tool that neither returns nor takes the record's id** can't be looked up. Leave it unchecked and tell the person; don't change what it returns.
 - A LangGraph node takes the graph's state: use `verilays.langgraph.postgres(...)`, `verilays.langgraph.mysql(...)` or `verilays.langgraph(...)` in place of `verilays.action...`, with `fields_to_compare` naming keys of the state.
 - When you're done, the diff of every tool file is decorator lines only (plus the import).
+
+### 4b. Optional: tell the agent right away
+
+The worker's verdict comes later. To let the agent hear "this looks wrong" in the same run, and correct itself, ask the person if they want it. Then:
+
+- Add `check_now=True` to the tool's decorator. The tool's check also runs right after it returns. Its return value doesn't change.
+- **LangChain `create_agent`:** add `middleware=[verilays.langgraph.Summary()]`, and install `verilays[langgraph]`. That's all: before each model call, it adds a note such as `book (id 42): looks wrong, not final: room expected 4, differs`.
+- **A hand-built LangGraph graph, or the person's own agent loop:** call `verilays.start_run()` right before each `graph.invoke(...)` or before the loop, in the code that handles the request. Not once at startup, and not inside the graph: a list created there doesn't reach the tools. Then add the note before each model call: `verilays.langgraph.summary_node` as a node between the tools and the model, or `note = verilays.summary()` in the loop.
+- The check runs in the agent's process, so it needs the database URL there too. A tool with `url_env=` (such as `url_env="DATABASE_URL"`) already has it: the check reads the variable the agent connects with, and nothing needs adding. Otherwise, set `VERILAYS_POSTGRES` or `VERILAYS_MYSQL` (or `_<DB>` for `db=`) in the agent's environment too.
 
 ### 5. Run the worker
 
