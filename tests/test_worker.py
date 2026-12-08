@@ -2,6 +2,7 @@ import datetime
 import threading
 import time
 import types
+from enum import Enum
 
 import psycopg
 import pytest
@@ -1017,6 +1018,24 @@ def test_mismatch_sends_this_checks_evidence_with_the_diff(bookings, platform):
 
     assert platform[0].sent[0][2] == "mismatch"
     assert platform[0].evidence["diff"] == {"room": {"expected": 4, "got": "9"}}  # the recipe compares as text
+
+
+class Room(Enum):
+    BIG = 4
+
+
+def test_an_enum_argument_is_compared_by_its_value(bookings, monkeypatch):
+    monkeypatch.setenv("VERILAYS_POSTGRES", DSN)
+    bookings.execute("INSERT INTO bookings (id, room, start_time) VALUES (7, 4, '10:00')")
+
+    @verilays.action.postgres("create_booking", table="bookings", lookup_field="id", fields_to_compare=["room"])
+    def create_booking(room):
+        return {"id": 7}
+
+    create_booking(room=Room.BIG)
+    run_once()
+
+    assert only_row(bookings)["status"] == "verified"
 
 
 SQLALCHEMY_DSN = DSN.replace("postgresql://", "postgresql+psycopg://", 1)
