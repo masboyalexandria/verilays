@@ -92,7 +92,10 @@ def _connect(url, env):
     parsed = urlparse(url)
     database = unquote(parsed.path.lstrip("/"))
     if parsed.scheme not in ("mysql", "mysql+pymysql") or not database:
-        raise ConfigError(f"{env} must look like mysql://user:password@host:3306/database, got {url!r}")
+        # Never echo the URL: it carries the password, and this message is stored on the
+        # action row and (per #197) may be sent to the webhook. Name the env var only,
+        # like the Postgres path does for psycopg's URL-repeating message.
+        raise ConfigError(f"{env} must look like mysql://user:password@host:3306/database")
     conn = pymysql.connect(
         host=parsed.hostname or "localhost",
         port=parsed.port or 3306,
