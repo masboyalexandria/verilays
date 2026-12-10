@@ -286,6 +286,25 @@ def test_checked_mysql_connection_refuses_writes(mysql_bookings, db, monkeypatch
     connections[MYSQL_DSN].close()
 
 
+@pytest.mark.parametrize("url", [
+    "postgres://agent:s3cret-pw@db.internal:5432/bookings",  # wrong scheme
+    "mysql://agent:s3cret-pw@db.internal:3306",  # no database
+    "mysql://agent:s3cret-pw@db.internal:3306/",  # empty database
+])
+def test_a_bad_mysql_url_is_a_config_error_that_never_echoes_the_url(url):
+    # The ConfigError message is stored on the action row and may reach the webhook
+    # (#197), so it must name the env var without repeating the URL or its password.
+    from verilays.checks import ConfigError
+
+    with pytest.raises(ConfigError) as raised:
+        mysql._connect(url, "VERILAYS_MYSQL_BOOKINGS")
+
+    message = str(raised.value)
+    assert "VERILAYS_MYSQL_BOOKINGS" in message
+    assert "s3cret-pw" not in message
+    assert url not in message
+
+
 def test_missing_db_env_var_is_a_check_error_and_is_not_retried(mysql_bookings, db, monkeypatch):
     monkeypatch.delenv("VERILAYS_MYSQL_BOOKINGS", raising=False)
     mysql_tool()(room=4, start_time="10:00")
