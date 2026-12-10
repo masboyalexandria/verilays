@@ -75,19 +75,30 @@ The worker's verdict comes later. To let the agent hear "this looks wrong" in th
 
 ### 5. Run the worker
 
-- **Environment variables:**
-  - `VERILAYS_DSN`: the action store.
-  - `VERILAYS_POSTGRES`: the database the Postgres checks read (`VERILAYS_POSTGRES_<DB>` for each tool with `db=`; the agent's own variable, such as `DATABASE_URL`, for each tool with `url_env=`).
-  - `VERILAYS_MYSQL`: the database the MySQL checks read (`VERILAYS_MYSQL_<DB>` for each tool with `db=`; the agent's own variable for each tool with `url_env=`).
-  - Optional, to see each verdict in the agent's traces: the Langfuse keys, `OTEL_EXPORTER_OTLP_*`, or `BRAINTRUST_API_KEY` with `BRAINTRUST_PARENT`. The worker then sends each final verdict as a span under the tool call. Outside the Langfuse setup, install `verilays[otel]` where the worker runs. The README, "Braintrust, Phoenix or any OpenTelemetry backend", has the details.
-- **The command:** `verilays worker --every 10`. It reads these variables from the environment, or from a `.env` in the folder it runs in (`--env-file <path>` for another file).
+**Ask the person where the worker runs,** before setting it up:
+
+- **Inside the agent, as a thread:** nothing more to deploy. Checks run only while the agent runs, so pick this for an agent that stays up, such as a web server, not for a short script or a serverless function.
+- **As a separate process or container:** one more thing to deploy, but it checks even while the agent is down or restarting.
+
+Both need these **environment variables**, where the worker runs:
+
+- `VERILAYS_DSN`: the action store.
+- `VERILAYS_POSTGRES`: the database the Postgres checks read (`VERILAYS_POSTGRES_<DB>` for each tool with `db=`; the agent's own variable, such as `DATABASE_URL`, for each tool with `url_env=`).
+- `VERILAYS_MYSQL`: the database the MySQL checks read (`VERILAYS_MYSQL_<DB>` for each tool with `db=`; the agent's own variable for each tool with `url_env=`).
+- Optional, to see each verdict in the agent's traces: the Langfuse keys, `OTEL_EXPORTER_OTLP_*`, or `BRAINTRUST_API_KEY` with `BRAINTRUST_PARENT`. The worker then sends each final verdict as a span under the tool call. Outside the Langfuse setup, install `verilays[otel]` where the worker runs. The README, "Braintrust, Phoenix or any OpenTelemetry backend", has the details.
+
+**Inside the agent:** change the `init` call from step 3 to `verilays.init(os.environ["VERILAYS_DSN"], worker_every=10)`. That's all: it checks every 10 seconds in a background thread, which stops when the agent exits. Its verdicts show in the agent's log, or on stderr if the agent set up no logging. The worker reads the variables from the agent's process environment (`os.environ`), not from `--env-file`: if the agent reads `.env` into a settings object only (pydantic-settings, for example), also load it into the environment, such as with `python-dotenv` or `env_file:` in Docker Compose, or the checks end up `check_error`. Any script or test that imports the agent also starts a worker; that's harmless, since two workers never check the same action.
+
+**As a separate process:**
+
+- **The command:** `verilays worker --every 10`. It reads the variables from the environment, or from a `.env` in the folder it runs in (`--env-file <path>` for another file).
 - **Only built-in checks (`action.postgres`, `action.mysql`):** it can run as the generic container, `deploy/docker-compose.yml` in the repo, configured with environment variables only.
 - **Any custom `verify=`:** the worker has to import the person's code and its packages, so run it from the agent's project, in the agent's environment, with `--app <module>`.
 
 ### 6. Prove it works
 
 1. In a development environment, call one wrapped tool once, with test data the person approves.
-2. Run `verilays worker --once`, then `verilays report`.
+2. Run `verilays worker --once`, then `verilays report`. This works for either choice in step 5.
 3. The action should be `verified`.
    - **`check_error`:** the report says why, usually a missing environment variable.
    - **Stays `pending`:** the reason is in that action's `error` column in `verilays_actions`. It's usually a wrong table or column name, or a `lookup_field` that doesn't match what the tool returns.
@@ -103,7 +114,7 @@ Tell the person:
 - which tools are checked, and how, including tools whose writes are checked one by one;
 - any relative update that is checked only for its result, not its change;
 - any tool or write left unchecked because checking it would mean changing its code;
-- how to run the worker in production;
+- where the worker runs (inside the agent or separately), and how to run it in production;
 - that `verilays report` shows every action that needs attention, and why.
 
 If a tool needed a custom check for a system others use too, mention that it could become a built-in check for everyone: `CONTRIBUTING.md` in the repo explains how, or they can open an issue. Only mention it once.

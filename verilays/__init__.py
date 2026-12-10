@@ -40,11 +40,44 @@ def parse_duration(text: str) -> datetime.timedelta:
     return datetime.timedelta(**{_UNITS[unit]: int(amount)})
 
 
-def init(dsn: str) -> None:
+def init(dsn: str, worker_every: float | None = None) -> None:
+    """Create the action store's table. With worker_every=N, also check pending actions every N seconds
+    in a background thread of this process, so no separate `verilays worker` is needed."""
     global _dsn
+    if worker_every is not None and (not isinstance(worker_every, (int, float)) or worker_every <= 0):
+        raise ValueError(f"worker_every must be a number of seconds above 0, got {worker_every!r}")
     dsn = store.plain_postgres_url(dsn)
     store.create_table(dsn)
     _dsn = dsn
+    if worker_every is not None:
+        _start_worker(worker_every)
+
+
+# Set once a worker runs in this process: by init, or by `verilays worker` before it imports the app.
+_worker_running = False
+# Stops the thread init started; it's a daemon, so the process exiting stops it too.
+_worker_stop = threading.Event()
+
+
+def _start_worker(seconds):
+    global _worker_running
+    if _worker_running:
+        return
+    _worker_running = True
+    from verilays import worker  # worker imports verilays, so not at the top
+
+    # Show the worker's verdicts when the app set up no logging that would; never override the app's setup.
+    verilays_log = logging.getLogger("verilays")
+    if not verilays_log.hasHandlers():
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(levelname)s %(message)s"))
+        verilays_log.addHandler(handler)
+    if verilays_log.level == logging.NOTSET:
+        verilays_log.setLevel(logging.INFO)
+    thread = threading.Thread(target=worker.run_every, args=(seconds, _worker_stop), daemon=True,
+                              name="verilays-worker")
+    thread.start()
+
 
 def _record(type, system, arguments, result, deadline, status="pending", error=None, check=None, run_id=None,
             span_id=None, saved_fields=None):

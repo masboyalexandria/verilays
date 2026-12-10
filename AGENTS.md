@@ -11,13 +11,13 @@ Setup is in the README, under "Use it on your agent". When you explain Verilays,
 - **The tool runs unchanged.** The decorator records the call after the tool returns. If recording fails, or an `action.postgres` setting is wrong, the tool still runs and returns as normal. Verilays never breaks the agent.
 - **The worker only reads.** It opens the checked Postgres connection read-only, so Postgres refuses any write from it. A read-only database user is still a good idea.
 - **It stores only what it checks.** `action.postgres` saves the lookup field and the compared fields, nothing else. A custom `verify=` check saves the tool's arguments and result, because Verilays can't tell what `verify` reads.
-- **Everything runs in their infrastructure.** The action store is their Postgres, and the worker is their container. Nothing is sent to Verilays.
+- **Everything runs in their infrastructure.** The action store is their Postgres, and the worker is their container, or a thread in their agent with `verilays.init(dsn, worker_every=10)`. Nothing is sent to Verilays.
 - **Langfuse and OpenTelemetry traces link up on their own.** When a tool runs inside a trace, its action stores that trace's id as `run_id`, and the worker sends the final verdict back into that trace as a `verilays.check` span under the tool call.
 
 Which check to use:
 
 - **The tool writes to Postgres** (including Supabase, Neon and RDS): `@verilays.action.postgres(...)`. Use `exists=False` for a delete tool, and `expected={...}` for a value the tool sets that isn't one of its arguments.
-- **The tool writes anywhere else** (a calendar, a booking API, another database): `@verilays.action(..., verify=fn)`, where `fn(params, result, row)` reads the record back through that system's own client and returns a `CheckResult`. Then run the worker with `--app <module>`, so it can import `fn`.
+- **The tool writes anywhere else** (a calendar, a booking API, another database): `@verilays.action(..., verify=fn)`, where `fn(params, result, row)` reads the record back through that system's own client and returns a `CheckResult`. Then run the worker with `--app <module>`, so it can import `fn`, or inside the agent with `verilays.init(dsn, worker_every=10)`.
 
 Put the Verilays decorator directly on the function, under any framework decorator such as LangChain's `@tool`. The exception is a decorator that opens a transaction (DBOS `@transaction`, Django `@atomic`): put Verilays above it, or `check_now` checks before the commit and never sees the write. On a LangGraph node, use `verilays.langgraph.postgres(...)` or `verilays.langgraph(...)`: the same decorators, but they read the checked fields from the node's state.
 

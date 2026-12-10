@@ -68,6 +68,8 @@ To use a Postgres you already run as the store, drop the `postgres` service and 
 
 With a custom `verify=` check, the worker needs your code and its packages, so run it next to your agent instead of in this container. See [Not Postgres or MySQL?](#not-postgres-or-mysql).
 
+Or skip the worker container and run the worker inside your agent: `verilays.init(dsn, worker_every=10)` checks pending actions every 10 seconds in a background thread. Checks then run only while the agent does; an action recorded just before it stops is checked when it starts again. Every process that calls `init` with `worker_every` runs a worker, including a script or test that imports your agent. That's safe, since two workers never check the same action, just extra work. Its verdicts are logged to the `verilays` logger, on stderr unless your app set up logging.
+
 ## Use it on your agent
 
 **Let your coding agent do it.** Add the skill, then ask Claude Code, Cursor or Codex to add Verilays to your agent:
