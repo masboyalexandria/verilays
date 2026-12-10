@@ -378,7 +378,7 @@ def test_missing_db_env_var_is_a_check_error_and_is_not_retried(bookings, monkey
 
 
 def test_check_for_an_unknown_system_is_a_check_error(db):
-    store.insert_action(DSN, "charge", "stripe", {}, None, check={"amount": 5})
+    store.insert_action(DSN, "charge", "paypal", {}, None, check={"amount": 5})
 
     run_once()
 

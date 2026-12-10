@@ -19,6 +19,7 @@ from verilays.systems import SYSTEMS
 from verilays.systems.google_calendar import GoogleCalendarCheck
 from verilays.systems.mysql import MySQLCheck
 from verilays.systems.postgres import PostgresCheck
+from verilays.systems.stripe import StripeCheck
 from opentelemetry import trace
 
 __version__ = CHECKER_VERSION
@@ -448,6 +449,41 @@ def _google_calendar(tool_name: str | None = None, *, calendar: str | None = Non
     return _require_arguments(record, tool_name, compared_arguments, from_state)
 
 
+def _stripe(tool_name: str | None = None, *, account: str | None = None, lookup_field: str,
+            fields_to_compare: list[str] | dict, expected_status: str = "succeeded",
+            deadline: str = "1m", from_state: bool = False, check_now: bool = False) -> Callable:
+    """The worker reads a restricted read-only Stripe key from VERILAYS_STRIPE and checks the PaymentIntent.
+
+    account: only when the agent charges more than one Stripe account; account="eu" reads
+    VERILAYS_STRIPE_EU instead. Use a restricted key scoped to PaymentIntents: Read, so the
+    worker can read payments back but never move money.
+    lookup_field: "payment_intent_id", the name the tool returns (or takes) the PaymentIntent's id under.
+    fields_to_compare: ["amount", "currency"] when the arguments share the PaymentIntent fields' names,
+    {"amount": "amount_cents"} (PaymentIntent field: argument) when they don't. Amounts are in minor
+    units (cents), as Stripe stores them. The fields: amount, amount_received, currency, customer,
+    status, description, receipt_email.
+    expected_status: the status a finished charge has, "succeeded" unless the tool only authorizes
+    ("requires_capture"). The status is always checked, so a payment still processing never verifies;
+    it is rechecked until the deadline, then reported as a mismatch naming its status. A tool that
+    takes the status as an argument can compare "status" in fields_to_compare instead.
+    check_now: also check the payment right after the tool returns, for the run's note to the LLM.
+    """
+    # Fail open: a mistake here must not break the tool, only leave it unchecked.
+    try:
+        parse_duration(deadline)
+        check = StripeCheck(account=account, lookup_field=lookup_field, fields_to_compare=fields_to_compare,
+                            expected_status=expected_status)
+    except (TypeError, ValueError) as e:
+        error = e  # `e` is cleared when the except block ends
+        return lambda fn: _leave_unchecked(fn, tool_name, error)
+
+    compared_arguments = tuple(check.fields_to_compare.values())
+    record = _action(tool_name, system="stripe", check=dataclasses.asdict(check), deadline=deadline,
+                     from_state=from_state, saved_fields=(check.lookup_field, compared_arguments), check_now=check_now)
+
+    return _require_arguments(record, tool_name, compared_arguments, from_state)
+
+
 def _require_arguments(record, tool_name, compared_arguments, from_state=False):
     def decorate(fn):
         if not from_state:
@@ -507,6 +543,7 @@ class _Action:
     postgres = staticmethod(_postgres)
     mysql = staticmethod(_mysql)
     google_calendar = staticmethod(_google_calendar)
+    stripe = staticmethod(_stripe)
     custom = staticmethod(_custom)
 
 
@@ -523,6 +560,7 @@ class _LangGraph:
     postgres = staticmethod(functools.partial(_postgres, from_state=True))
     mysql = staticmethod(functools.partial(_mysql, from_state=True))
     google_calendar = staticmethod(functools.partial(_google_calendar, from_state=True))
+    stripe = staticmethod(functools.partial(_stripe, from_state=True))
 
     def __getattr__(self, name):
         # Summary and summary_node import langchain, an optional dependency: loaded on first use.

@@ -131,6 +131,18 @@ def book_meeting(start, attendee_email):
 
 Give the worker `VERILAYS_GOOGLE_CALENDAR` (the calendar's id) and `GOOGLE_APPLICATION_CREDENTIALS` (a service account's key file; in Docker, mount it into the worker). Share the calendar with that service account. Verilays asks Google for read-only access. `start` needs a timezone, such as `2026-12-01T09:00:00+02:00`. Without an event id, a booking at the wrong time reads as `missing`; to get `mismatch` with the diff, return `{"event_id": ...}` and add `lookup_field="event_id"`.
 
+For a Stripe charge, use `action.stripe`:
+
+```python
+@verilays.action.stripe(lookup_field="payment_intent_id",
+                        fields_to_compare=["amount", "currency", "customer"], deadline="2m")
+def charge_customer(amount, currency, customer):
+    ...
+    return {"payment_intent_id": intent.id}
+```
+
+Give the worker `VERILAYS_STRIPE`: a restricted Stripe key scoped to PaymentIntents: Read, so the worker can read payments back but never move money. Charging more than one Stripe account? `account="eu"` reads `VERILAYS_STRIPE_EU`. Amounts compare in minor units (cents), as Stripe stores them. The PaymentIntent's status is always checked — `succeeded`, unless your tool only authorizes (`expected_status="requires_capture"`) — so a payment still processing, or stuck in `requires_action` waiting on the customer, never reads as verified: it is rechecked until the deadline, then reported as a mismatch naming its status.
+
 **A function that runs inside a transaction decorator** (DBOS `@transaction`, Django `@atomic`): put the Verilays decorator above it, so the write is committed before `check_now` looks for it.
 
 **A tool that writes more than once**, like an order row and an inventory update: put the decorator on each function that writes, not on the tool. Each write gets its own check, so a stale inventory row shows up even when the order is fine.
