@@ -83,6 +83,7 @@ The worker's verdict comes later. To let the agent hear "this looks wrong" in th
 - **The command:** `verilays worker --every 10`. It reads these variables from the environment, or from a `.env` in the folder it runs in (`--env-file <path>` for another file).
 - **Only built-in checks (`action.postgres`, `action.mysql`):** it can run as the generic container, `deploy/docker-compose.yml` in the repo, configured with environment variables only.
 - **Any custom `verify=`:** the worker has to import the person's code and its packages, so run it from the agent's project, in the agent's environment, with `--app <module>`.
+- **No separate process:** `verilays.init(dsn, worker_every=10)` runs the worker in a background thread of the agent, with the same environment variables. Checks then run only while the agent runs. Offer it when the person doesn't want another process to deploy.
 
 ### 6. Prove it works
 

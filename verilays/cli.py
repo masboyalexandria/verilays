@@ -56,6 +56,7 @@ def worker(app, once, every):
         raise click.UsageError("pass --once or --every N, not both")
     if not once and every is None:
         raise click.UsageError("pass --once or --every N")
+    verilays._worker_running = True  # this command is the worker; an init(worker_every=...) in --app starts none
     if app:
         sys.path.insert(0, os.getcwd())
         try:
