@@ -24,6 +24,7 @@ def charge_customer(amount, currency, customer):
 
 ## Gotchas
 
+- Never set `VERILAYS_STRIPE` to the agent's `sk_` secret key. It works with no warning, but it lets the worker move money. A restricted key can only be created in the Stripe Dashboard, so ask the person: "Create a restricted key in the Stripe Dashboard (Developers → API keys → Create restricted key) with PaymentIntents: Read and everything else None, and set it as `VERILAYS_STRIPE`."
 - A wrong setting doesn't break the tool. It leaves the tool unchecked and logs `<tool> runs but is not checked: <why>`. Look for that warning in the agent's logs after wiring.
 - Only the PaymentIntent id and the compared arguments are stored, so card numbers and client secrets never reach the action store.
 - A payment stuck in `requires_action` (the customer never finished 3-D Secure) ends as a mismatch on `status`, not as verified — that is the point of the check.
