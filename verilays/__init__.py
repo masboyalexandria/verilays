@@ -14,7 +14,8 @@ import time
 from collections.abc import Callable
 
 from verilays import store
-from verilays.checks import CHECKER_VERSION, CheckResult, ConfigError, by_column, check_with_finder
+from verilays.checks import (CHECKER_VERSION, CheckResult, ConfigError, by_column, check_with_finder,
+                             validate_optional_fields)
 from verilays.systems import SYSTEMS
 from verilays.systems.google_calendar import GoogleCalendarCheck
 from verilays.systems.mews import MewsCheck
@@ -349,6 +350,7 @@ def _leave_unchecked(fn, tool_name, error):
 def _postgres(tool_name: str | None = None, *, table: str, instance: str | None = None, env_var: str | None = None,
               db: str | None = None, url_env: str | None = None,
               lookup_field: str | dict, fields_to_compare: list[str] | dict | None = None,
+              optional_fields: list[str] | None = None,
               deadline: str = "1m", duplicate_window: str = "1m", exists: bool = True,
               expected: dict | None = None, from_state: bool = False, check_now: bool = False) -> Callable:
     """The worker reads the database's URL from VERILAYS_POSTGRES and checks the row with pg_row_matches.
@@ -366,6 +368,8 @@ def _postgres(tool_name: str | None = None, *, table: str, instance: str | None 
     exists=False: for a delete tool, verified once the row with lookup_field is gone.
     expected: {"status": "cancelled"} for values the tool sets that aren't its arguments;
     a field in both fields_to_compare and expected is checked against expected.
+    optional_fields: compared fields (record names, from fields_to_compare) whose difference alone
+    still verifies, recorded in the evidence as optional_differences: ["description"].
     check_now: also check the write right after the tool returns, for the run's note to the LLM.
     """
     if fields_to_compare is None:
@@ -375,7 +379,7 @@ def _postgres(tool_name: str | None = None, *, table: str, instance: str | None 
         parse_duration(deadline)
         parse_duration(duplicate_window)
         check = PostgresCheck(instance=instance, env_var=env_var, db=db, url_env=url_env, table=table,
-                              lookup_field=lookup_field,
+                              lookup_field=lookup_field, optional_fields=optional_fields or [],
                               fields_to_compare=fields_to_compare, duplicate_window=duplicate_window, exists=exists, expected=expected)
     except (TypeError, ValueError) as e:
         error = e  # `e` is cleared when the except block ends
@@ -390,6 +394,7 @@ def _postgres(tool_name: str | None = None, *, table: str, instance: str | None 
 def _mysql(tool_name: str | None = None, *, table: str, instance: str | None = None, env_var: str | None = None,
            db: str | None = None, url_env: str | None = None,
            lookup_field: str | dict, fields_to_compare: list[str] | dict | None = None,
+           optional_fields: list[str] | None = None,
            deadline: str = "1m", duplicate_window: str = "1m", exists: bool = True,
            expected: dict | None = None, from_state: bool = False, check_now: bool = False) -> Callable:
     """The worker reads the database's URL from VERILAYS_MYSQL and checks the row with mysql_row_matches.
@@ -407,6 +412,8 @@ def _mysql(tool_name: str | None = None, *, table: str, instance: str | None = N
     exists=False: for a delete tool, verified once the row with lookup_field is gone.
     expected: {"status": "cancelled"} for values the tool sets that aren't its arguments;
     a field in both fields_to_compare and expected is checked against expected.
+    optional_fields: compared fields (record names, from fields_to_compare) whose difference alone
+    still verifies, recorded in the evidence as optional_differences: ["description"].
     check_now: also check the write right after the tool returns, for the run's note to the LLM.
     """
     if fields_to_compare is None:
@@ -416,7 +423,7 @@ def _mysql(tool_name: str | None = None, *, table: str, instance: str | None = N
         parse_duration(deadline)
         parse_duration(duplicate_window)
         check = MySQLCheck(instance=instance, env_var=env_var, db=db, url_env=url_env, table=table,
-                           lookup_field=lookup_field,
+                           lookup_field=lookup_field, optional_fields=optional_fields or [],
                            fields_to_compare=fields_to_compare, duplicate_window=duplicate_window, exists=exists, expected=expected)
     except (TypeError, ValueError) as e:
         error = e  # `e` is cleared when the except block ends
@@ -431,6 +438,7 @@ def _mysql(tool_name: str | None = None, *, table: str, instance: str | None = N
 def _mongodb(tool_name: str | None = None, *, collection: str, instance: str | None = None, env_var: str | None = None,
              db: str | None = None, url_env: str | None = None,
              lookup_field: str | dict, fields_to_compare: list[str] | dict | None = None,
+             optional_fields: list[str] | None = None,
              deadline: str = "1m", duplicate_window: str = "1m", exists: bool = True,
              expected: dict | None = None, from_state: bool = False, check_now: bool = False) -> Callable:
     """The worker reads the database's URL from VERILAYS_MONGODB and checks the document with mongo_document_matches.
@@ -451,6 +459,8 @@ def _mongodb(tool_name: str | None = None, *, collection: str, instance: str | N
     exists=False: for a delete tool, verified once the document with lookup_field is gone.
     expected: {"status": "cancelled"} for values the tool sets that aren't its arguments;
     a field in both fields_to_compare and expected is checked against expected.
+    optional_fields: compared fields (record names, from fields_to_compare) whose difference alone
+    still verifies, recorded in the evidence as optional_differences: ["description"].
     check_now: also check the write right after the tool returns, for the run's note to the LLM.
     """
     if fields_to_compare is None:
@@ -460,6 +470,7 @@ def _mongodb(tool_name: str | None = None, *, collection: str, instance: str | N
         parse_duration(deadline)
         parse_duration(duplicate_window)
         check = MongoCheck(instance=instance, env_var=env_var, db=db, url_env=url_env, collection=collection, lookup_field=lookup_field,
+                           optional_fields=optional_fields or [],
                            fields_to_compare=fields_to_compare, duplicate_window=duplicate_window, exists=exists, expected=expected)
     except (TypeError, ValueError) as e:
         error = e  # `e` is cleared when the except block ends
@@ -473,7 +484,8 @@ def _mongodb(tool_name: str | None = None, *, collection: str, instance: str | N
 
 def _google_calendar(tool_name: str | None = None, *, instance: str | None = None, env_var: str | None = None,
                      calendar: str | None = None, lookup_field: str | dict | None = None,
-                     fields_to_compare: list[str] | dict, deadline: str = "1m", from_state: bool = False,
+                     fields_to_compare: list[str] | dict, optional_fields: list[str] | None = None,
+                     deadline: str = "1m", from_state: bool = False,
                      check_now: bool = False) -> Callable:
     """The worker reads the calendar's id from VERILAYS_GOOGLE_CALENDAR and checks the event in it.
 
@@ -488,13 +500,15 @@ def _google_calendar(tool_name: str | None = None, *, instance: str | None = Non
     fields_to_compare: ["start", "attendee_email"] when the arguments share the event fields' names,
     {"start": "start_time"} (event field: argument) when they don't.
     The fields: start, end, title, attendee_email, attendee_name.
+    optional_fields: compared fields (record names, from fields_to_compare) whose difference alone
+    still verifies, recorded in the evidence as optional_differences: ["description"].
     check_now: also check the event right after the tool returns, for the run's note to the LLM.
     """
     # Fail open: a mistake here must not break the tool, only leave it unchecked.
     try:
         parse_duration(deadline)
         check = GoogleCalendarCheck(instance=instance, env_var=env_var, calendar=calendar, lookup_field=lookup_field,
-                                    fields_to_compare=fields_to_compare)
+                                    fields_to_compare=fields_to_compare, optional_fields=optional_fields or [])
     except (TypeError, ValueError) as e:
         error = e  # `e` is cleared when the except block ends
         return lambda fn: _leave_unchecked(fn, tool_name, error)
@@ -511,7 +525,8 @@ def _google_calendar(tool_name: str | None = None, *, instance: str | None = Non
 
 def _stripe(tool_name: str | None = None, *, instance: str | None = None, env_var: str | None = None,
             account: str | None = None, lookup_field: str | dict,
-            fields_to_compare: list[str] | dict, expected_status: str = "succeeded",
+            fields_to_compare: list[str] | dict, optional_fields: list[str] | None = None,
+            expected_status: str = "succeeded",
             deadline: str = "1m", from_state: bool = False, check_now: bool = False) -> Callable:
     """The worker reads a restricted read-only Stripe key from VERILAYS_STRIPE and checks the PaymentIntent.
 
@@ -530,13 +545,16 @@ def _stripe(tool_name: str | None = None, *, instance: str | None = None, env_va
     ("requires_capture"). The status is always checked, so a payment still processing never verifies;
     it is rechecked until the deadline, then reported as a mismatch naming its status. A tool that
     takes the status as an argument can compare "status" in fields_to_compare instead.
+    optional_fields: compared fields (record names, from fields_to_compare) whose difference alone
+    still verifies, recorded in the evidence as optional_differences: ["description"].
     check_now: also check the payment right after the tool returns, for the run's note to the LLM.
     """
     # Fail open: a mistake here must not break the tool, only leave it unchecked.
     try:
         parse_duration(deadline)
         check = StripeCheck(instance=instance, env_var=env_var, account=account, lookup_field=lookup_field,
-                            fields_to_compare=fields_to_compare, expected_status=expected_status)
+                            fields_to_compare=fields_to_compare, optional_fields=optional_fields or [],
+                            expected_status=expected_status)
     except (TypeError, ValueError) as e:
         error = e  # `e` is cleared when the except block ends
         return lambda fn: _leave_unchecked(fn, tool_name, error)
@@ -549,7 +567,8 @@ def _stripe(tool_name: str | None = None, *, instance: str | None = None, env_va
 
 def _mews(tool_name: str | None = None, *, instance: str | None = None, env_var: str | None = None,
           hotel: str | None = None, lookup_field: str | dict,
-          fields_to_compare: list[str] | dict, expected_state: str = "Confirmed",
+          fields_to_compare: list[str] | dict, optional_fields: list[str] | None = None,
+          expected_state: str = "Confirmed",
           deadline: str = "1m", duplicate_window: str = "1m", from_state: bool = False,
           check_now: bool = False) -> Callable:
     """The worker reads the reservation back from Mews with VERILAYS_MEWS_CLIENT_TOKEN and the
@@ -570,6 +589,8 @@ def _mews(tool_name: str | None = None, *, instance: str | None = None, env_var:
     rechecked until the late window ends, then reported as a mismatch naming its state.
     duplicate_window: an earlier call with the same fields_to_compare values within this time
     marks the later one as its duplicate, as when a retry books the same nights twice.
+    optional_fields: compared fields (record names, from fields_to_compare) whose difference alone
+    still verifies, recorded in the evidence as optional_differences: ["description"].
     check_now: also check the reservation right after the tool returns, for the run's note to the LLM.
     """
     # Fail open: a mistake here must not break the tool, only leave it unchecked.
@@ -577,7 +598,8 @@ def _mews(tool_name: str | None = None, *, instance: str | None = None, env_var:
         parse_duration(deadline)
         parse_duration(duplicate_window)
         check = MewsCheck(instance=instance, env_var=env_var, hotel=hotel, lookup_field=lookup_field,
-                          fields_to_compare=fields_to_compare, expected_state=expected_state,
+                          fields_to_compare=fields_to_compare, optional_fields=optional_fields or [],
+                          expected_state=expected_state,
                           duplicate_window=duplicate_window)
     except (TypeError, ValueError) as e:
         error = e  # `e` is cleared when the except block ends
@@ -604,6 +626,7 @@ def _require_arguments(record, tool_name, compared_arguments, from_state=False):
 
 def _custom(tool_name: str | None = None, *, find: Callable | None = None,
             lookup_field: str | dict | None = None, fields_to_compare: list[str] | dict | None = None,
+            optional_fields: list[str] | None = None,
             verify: Callable | None = None, system: str = "custom", deadline: str = "1m",
             check_now: bool = False) -> Callable:
     """Look up a dict by key in the app and compare fields with the tool's arguments.
@@ -611,9 +634,11 @@ def _custom(tool_name: str | None = None, *, find: Callable | None = None,
     lookup_field takes its value from the result first, then the arguments. Use
     fields_to_compare={"record_field": "argument"} when the names differ.
     Load the module with --app so the worker can call find or verify.
+    optional_fields: compared fields (record names, from fields_to_compare) whose difference alone
+    still verifies, recorded in the evidence as optional_differences: ["description"].
     check_now: also run the check right after the tool returns, for the run's note to the LLM.
     """
-    if find is None and lookup_field is None and fields_to_compare is None:
+    if find is None and lookup_field is None and fields_to_compare is None and not optional_fields:
         return _action(tool_name, system=system, verify=verify, deadline=deadline, check_now=check_now)
 
     try:
@@ -631,13 +656,14 @@ def _custom(tool_name: str | None = None, *, find: Callable | None = None,
         for field, argument in (*lookup.items(), *compare.items()):
             if not isinstance(field, str) or not isinstance(argument, str):
                 raise TypeError("field and argument names must be str")
+        optional = validate_optional_fields(optional_fields, compare)
     except (TypeError, ValueError) as exc:
         error = exc
         return lambda fn: _leave_unchecked(fn, tool_name, error)
 
     [lookup_name] = lookup.values()
     compared_arguments = tuple(compare.values())
-    record = _action(tool_name, system=system, verify=check_with_finder(find, lookup_name, compare),
+    record = _action(tool_name, system=system, verify=check_with_finder(find, lookup_name, compare, optional),
                      deadline=deadline, saved_fields=(lookup_name, compared_arguments), check_now=check_now)
     return _require_arguments(record, tool_name, compared_arguments)
 

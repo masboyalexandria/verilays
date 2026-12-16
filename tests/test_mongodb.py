@@ -223,7 +223,7 @@ def test_action_mongodb_saves_its_check_in_the_row_and_needs_no_verify(db):
     assert row["check"] == {"instance": "shop", "env_var": None, "db": "shop", "url_env": None, "collection": "orders",
                             "lookup_field": {"_id": "order_id"},
                             "fields_to_compare": {"customer": "customer", "amount": "amount"},
-                            "duplicate_window": "1m", "exists": True, "expected": None}
+                            "duplicate_window": "1m", "exists": True, "expected": None, "optional_fields": []}
     assert verilays.registry == {}
 
 

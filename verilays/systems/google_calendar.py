@@ -8,7 +8,7 @@ from google.auth.exceptions import DefaultCredentialsError
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
-from verilays.checks import CheckResult, ConfigError, by_column, lookup_value
+from verilays.checks import CheckResult, ConfigError, by_column, lookup_value, result_for_diff
 from verilays.systems.base import System, SystemCheck
 
 VERILAYS_GOOGLE_CALENDAR_ENV = "VERILAYS_GOOGLE_CALENDAR"
@@ -43,6 +43,11 @@ class GoogleCalendarCheck(SystemCheck):
                 raise ValueError(f"fields_to_compare names {field!r}; an event has {', '.join(EVENT_FIELDS)}")
         if self.lookup_field is None and not {"start", "attendee_email"} <= self.fields_to_compare.keys():
             raise ValueError("without lookup_field, fields_to_compare needs start and attendee_email to find the event")
+        if self.lookup_field is None and {"start", "attendee_email"} & set(self.optional_fields):
+            # Without an id, start and attendee_email are how the event is found;
+            # a different start is a different event, not an optional difference.
+            raise ValueError("start and attendee_email find the event without lookup_field "
+                             "and cannot be in optional_fields")
 
     @classmethod
     def from_saved(cls, saved):
@@ -144,7 +149,8 @@ def _find_events(service, calendar_id, start, attendee_email):
     return matches
 
 
-def calendar_event_matches(service, calendar_id, lookup_field: str | dict | None, fields_to_compare):
+def calendar_event_matches(service, calendar_id, lookup_field: str | dict | None, fields_to_compare,
+                           optional_fields=()):
     """Check that exactly one event in the calendar matches and has the `fields_to_compare` values.
 
     lookup_field: "event_id" reads the event with id result["event_id"] (or params["event_id"]);
@@ -171,9 +177,7 @@ def calendar_event_matches(service, calendar_id, lookup_field: str | dict | None
         if len(events) > 1:
             return CheckResult.ambiguous(key=key, events=len(events))
         diff = _compare(events[0], fields_to_compare, params)
-        if diff:
-            return CheckResult.mismatch(key=key, diff=diff)
-        return CheckResult.verified(key=key)
+        return result_for_diff(diff, optional_fields, key=key)
 
     return check
 
@@ -198,5 +202,6 @@ class GoogleCalendar(System):
 
     def check(self, client, check, params, result, row):
         service, calendar_id = client
-        check_event = calendar_event_matches(service, calendar_id, check.lookup_field, check.fields_to_compare)
+        check_event = calendar_event_matches(service, calendar_id, check.lookup_field, check.fields_to_compare,
+                                             check.optional_fields)
         return check_event(params, result, row)

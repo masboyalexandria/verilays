@@ -357,11 +357,14 @@ def _find_earlier_duplicate(conn, row):
     if row["system"] not in _ROW_CHECKS or not row["check"]:
         return None
     check = _ROW_CHECKS[row["system"]].from_saved(row["check"])
-    if not check.fields_to_compare:
+    # Optional fields don't count: they are the noisy ones, so a different `notes`
+    # must not hide a duplicate booking. With only optional fields there is no
+    # identity to compare, so nothing is a duplicate.
+    # shortcut: every required field counts; add a separate list of identity fields if that bites.
+    same_values = {argument: row["params"][argument] for field, argument in check.fields_to_compare.items()
+                   if field not in check.optional_fields}
+    if not same_values:
         return None
-    # shortcut: every field in fields_to_compare counts, so a different `notes` hides a duplicate;
-    # add a separate list of identity fields if that bites.
-    same_values = {argument: row["params"][argument] for argument in check.fields_to_compare.values()}
     window = verilays.parse_duration(check.duplicate_window)
     earlier = conn.execute(
         "SELECT action_id FROM verilays_actions"

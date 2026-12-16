@@ -170,6 +170,23 @@ Give the worker `VERILAYS_MEWS_CLIENT_TOKEN` (your integration's client token) a
 
 `arrival` and `departure` compare as dates at the hotel, in its time zone: `"2027-02-12"` matches a stay that starts that day, whatever its check-in time in UTC, and a stay that slipped a night is a mismatch, `arrival: expected 2027-02-12, got 2027-02-11`. The other fields are `room_category_id`, `rate_id`, `guest_id`, `guests` (the total of the reservation's person counts) and `state`. The state is always checked — `Confirmed`, unless your tool holds a room (`expected_state="Optional"`) — so a canceled reservation never reads as verified: it's a mismatch naming its state and Mews's cancellation reason. Canceled after it was verified, before the deadline, it's `ambiguous`; after the deadline a verified reservation isn't read again. The same booking twice inside `duplicate_window` (default `1m`), as when a retry books the same nights again, is listed as a duplicate.
 
+**Fields that may differ.** Not every compared field matters equally: a payment's `amount` must match, but a `description` the API trims or reformats doesn't. Mark those fields `optional_fields=[...]` on any built-in check (and on `action.custom` with `find=`):
+
+```python
+@verilays.action.stripe(lookup_field="payment_intent_id",
+                        fields_to_compare=["amount", "currency", "description"],
+                        optional_fields=["description"], deadline="2m")
+def charge_customer(amount, currency, description):
+    ...
+    return {"payment_intent_id": intent.id}
+```
+
+By default every compared field is required, exactly as before. When the required fields match and only an optional field differs, the action is `verified` — final on the same terms as a clean `verified`, not held in recheck until the late window — and the evidence records the difference as `optional_differences` (`{"description": {"expected": ..., "got": ...}}`, with `"absent": true` added where the record has no such field at all, as a MongoDB document may not). When a required field also differs, it's a `mismatch` whose `diff` holds only the required fields; the optional differences sit beside it. The MCP `summary` counts optional differences per field, apart from `by_field`, so drift stays visible without alerting on it.
+
+`optional_fields` names record fields, as `fields_to_compare` names them (the column, not the argument when they differ), and every name must be in `fields_to_compare`: a typo is a setting mistake, so the tool runs unchecked with a warning naming it, rather than silently never watching the field. Some fields can't be demoted, for the same reason: Stripe's `status` and Mews's `state` are always checked, `start` and `attendee_email` can't be optional on a Google Calendar check without `lookup_field` (they find the event), and `exists=False` delete checks reject `optional_fields` outright.
+
+Three cautions. Leave fields that change on their own — `updated_at`, counters, timestamps — out of `fields_to_compare` entirely instead of marking them optional: optional still reads and records them. Optional means *any* difference is accepted; if a field must match apart from formatting (trimming, case, a timezone spelling), that's normalization, which Verilays doesn't do yet, and optional is the blunter tool. And `optional_differences` stores the expected and found values like `diff` does, so they reach the action store and whatever verdicts are sent to (webhook, cloud, Langfuse, OTLP): free-text fields are the usual optional candidates, so don't mark one optional if its found value shouldn't be stored.
+
 **A function that runs inside a transaction decorator** (DBOS `@transaction`, Django `@atomic`): put the Verilays decorator above it, so the write is committed before `check_now` looks for it.
 
 **A tool that writes more than once**, like an order row and an inventory update: put the decorator on each function that writes, not on the tool. Each write gets its own check, so a stale inventory row shows up even when the order is fine.
@@ -316,7 +333,7 @@ For any other MCP client, `pip install "verilays[mcp]"` and point it at the comm
 
 Its tool `list_actions` returns the same actions `verilays report` lists under "Needs attention", newest first, at most 50. It leaves out verdicts that can still change, such as a `mismatch` before its deadline or a `missing` inside its late window. Each action has a `reason` (the report's line), the `diff`, the saved `params`, and the `run_id` and `span_id` of the trace.
 
-Its tool `summary` gives each tool's counts: what needs attention by status, how many verified, and what's still being checked. For a `mismatch`, `by_field` names the fields that differed, with `failing_since`, when each field started failing, so a new break stands out from an old one. `since` (e.g. `"1h"`) compares it with the window before.
+Its tool `summary` gives each tool's counts: what needs attention by status, how many verified, and what's still being checked. For a `mismatch`, `by_field` names the fields that differed, with `failing_since`, when each field started failing, so a new break stands out from an old one. `optional_differences` counts, per field, the final actions whose optional field differed — drift to watch, never a failure. `since` (e.g. `"1h"`) compares it with the window before.
 
 `uvx` reuses the version it installed first. To update to the newest release, run `uvx --refresh --from "verilays[mcp]" verilays mcp` once.
 
@@ -339,7 +356,7 @@ To run it by hand on an example, see [examples/lookback](examples/lookback/READM
 ## How it works
 
 1. The decorator runs your tool unchanged, then records the tool name, a deadline and what the worker needs to check: for `action.postgres`, only the lookup field and the compared fields. A custom `verify=` check also saves the tool's arguments and result.
-2. The worker picks up pending actions and looks the record up in your database. It opens that connection read-only, so the database refuses any write from it even if the user in the URL could write. A read-only user is still a good idea.
+2. The worker picks up pending actions and looks the record up in your database. It opens that connection read-only, so the database refuses any write from it even if the user in the URL could write. A read-only user is still a good idea. Point it at the system of record — the primary database or the real API, not a replica or a cache: a lagging replica reads as `missing` or `mismatch` for a write that landed, and a cache the write already updated verifies a write that never reached the record.
 3. It keeps checking until the deadline, and a `missing` or `mismatch` action keeps being checked through the late window after it (twice the deadline in all). Found with the right values is `verified` — or `verified_late` when it only shows up after the deadline — different values is `mismatch`, and still not there when the late window ends is `missing`.
 
 If Verilays can't record a call, your tool still runs and returns as normal. It never breaks your agent.
@@ -351,7 +368,7 @@ Everything runs in your infrastructure: the action store is your Postgres, and t
 | status | meaning |
 |---|---|
 | `pending` | not found yet; checked again until the deadline |
-| `verified` | the write is there, with the right values |
+| `verified` | the write is there, with the right values (an `optional_fields` difference alone still verifies, recorded as `optional_differences` in the evidence) |
 | `verified_late` | the write is there with the right values, but was first seen after the deadline, inside the late window (the report and the Langfuse score say how late) |
 | `mismatch` | the write is there, with different values (the report shows the diff) |
 | `missing` | still not found when the late window ends (twice the deadline) |

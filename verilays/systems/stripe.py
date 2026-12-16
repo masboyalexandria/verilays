@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from verilays.checks import CheckResult, ConfigError, by_column, lookup_value
+from verilays.checks import CheckResult, ConfigError, by_column, lookup_value, result_for_diff
 from verilays.systems.base import System, SystemCheck
 
 VERILAYS_STRIPE_ENV = "VERILAYS_STRIPE"
@@ -31,6 +31,10 @@ class StripeCheck(SystemCheck):
         for field in self.fields_to_compare:
             if field not in PAYMENT_INTENT_FIELDS:
                 raise ValueError(f"fields_to_compare names {field!r}; a PaymentIntent has {', '.join(PAYMENT_INTENT_FIELDS)}")
+        if "status" in self.optional_fields:
+            # The status is the failure this check exists to catch (a payment still
+            # processing); demoting it would verify exactly that.
+            raise ValueError("status is always checked and cannot be in optional_fields")
         if self.expected_status not in PAYMENT_INTENT_STATUSES:
             raise ValueError(f"expected_status is {self.expected_status!r}; a PaymentIntent is one of {', '.join(PAYMENT_INTENT_STATUSES)}")
 
@@ -73,7 +77,8 @@ def _compare(intent, fields_to_compare, expected_status, params):
     return diff
 
 
-def payment_intent_matches(retrieve, lookup_field: str | dict, fields_to_compare, expected_status="succeeded"):
+def payment_intent_matches(retrieve, lookup_field: str | dict, fields_to_compare, expected_status="succeeded",
+                           optional_fields=()):
     """Check that the PaymentIntent the tool named has the `fields_to_compare` values.
 
     retrieve: payment_intent_id → the PaymentIntent as a dict, or None when Stripe has no such id.
@@ -90,9 +95,7 @@ def payment_intent_matches(retrieve, lookup_field: str | dict, fields_to_compare
         if intent is None:
             return CheckResult.not_found(key=key)
         diff = _compare(intent, fields_to_compare, expected_status, params)
-        if diff:
-            return CheckResult.mismatch(key=key, diff=diff)
-        return CheckResult.verified(key=key)
+        return result_for_diff(diff, optional_fields, key=key)
 
     return check
 
@@ -122,5 +125,6 @@ class Stripe(System):
         return retrieve
 
     def check(self, retrieve, check, params, result, row):
-        check_payment = payment_intent_matches(retrieve, check.lookup_field, check.fields_to_compare, check.expected_status)
+        check_payment = payment_intent_matches(retrieve, check.lookup_field, check.fields_to_compare,
+                                               check.expected_status, check.optional_fields)
         return check_payment(params, result, row)

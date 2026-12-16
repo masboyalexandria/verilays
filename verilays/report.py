@@ -74,6 +74,12 @@ def attention_line(row):
         reasons.append(row["error"])
     elif status in NEEDS_ATTENTION:
         reasons.append(str(row["evidence"]))  # a custom check's mismatch
+    if evidence.get("optional_differences"):
+        # Not why the action needs attention (the required fields are): the drift
+        # an optional field showed, named as optional so it isn't read as a failure.
+        reasons += [f"{field} (optional): expected {d['expected']}, got {d['got']}"
+                    for field, d in evidence["optional_differences"].items()
+                    if isinstance(d, dict) and "expected" in d and "got" in d]
     if row["duplicate_of"] is not None:
         first_id = str(row["duplicate_of"])[:8]
         reasons.append(f"duplicate of {first_id}, {int(row['seconds_after'])}s later")

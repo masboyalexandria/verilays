@@ -59,7 +59,8 @@ def test_an_action_has_the_reason_from_the_report_and_no_internal_columns(db, mo
     assert action["reason"] == report_line
     assert action["diff"] == {"start_time": {"expected": "10:00", "got": "11:00:00"}}
     assert action["params"] == {"room": 4, "start_time": "10:00"}
-    assert set(action) == {"action_id", "tool", "status", "final", "reason", "diff", "params", "run_id",
+    assert set(action) == {"action_id", "tool", "status", "final", "reason", "diff", "optional_differences",
+                            "params", "run_id",
                            "span_id", "duplicate_of", "created_at", "checker_version"}
     assert action["checker_version"] is None  # seeded by hand, no worker verdict behind it
 

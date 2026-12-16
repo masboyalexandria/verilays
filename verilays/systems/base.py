@@ -1,8 +1,8 @@
 import os
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 
-from verilays.checks import CheckResult, ConfigError, DatabaseDown, by_column
+from verilays.checks import CheckResult, ConfigError, DatabaseDown, by_column, validate_optional_fields
 
 
 @dataclass(kw_only=True)
@@ -13,6 +13,9 @@ class SystemCheck:
     fields_to_compare: list | dict
     instance: str | None = None
     env_var: str | None = None
+    # Compared fields whose difference alone still verifies (see checks.result_for_diff).
+    # Record field names, as fields_to_compare names them, not argument names.
+    optional_fields: list = field(default_factory=list)
 
     def __post_init__(self):
         # Type hints only warn in the editor; this makes a wrong type fail when the tool's file loads.
@@ -31,6 +34,7 @@ class SystemCheck:
         for column, argument in {**lookup, **self.fields_to_compare}.items():
             if not isinstance(column, str) or not isinstance(argument, str):
                 raise TypeError(f"column and argument names must be str, got {column!r}: {argument!r}")
+        self.optional_fields = validate_optional_fields(self.optional_fields, self.fields_to_compare)
         if self.instance is not None and self.env_var is not None:
             raise ValueError("pass instance or env_var, not both")
         # A URL here would save its password in the action store.

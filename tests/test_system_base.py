@@ -115,7 +115,7 @@ def test_another_check_error_keeps_the_connection_open():
 def test_a_saved_database_check_keeps_its_keys():
     saved = asdict(PostgresCheck(table="bookings", lookup_field="id", fields_to_compare=["room"]))
     assert set(saved) == {"instance", "env_var", "db", "url_env", "lookup_field", "fields_to_compare", "duplicate_window",
-                          "exists", "expected", "table"}
+                          "exists", "expected", "table", "optional_fields"}
 
 
 @pytest.mark.parametrize("names, env", [

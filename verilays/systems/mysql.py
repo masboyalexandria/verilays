@@ -6,7 +6,7 @@ from urllib.parse import unquote, urlparse
 import pymysql
 from pymysql.cursors import DictCursor
 
-from verilays.checks import CheckResult, ConfigError, by_column, lookup_value
+from verilays.checks import CheckResult, ConfigError, by_column, lookup_value, result_for_diff
 from verilays.systems.base import System
 from verilays.systems.db import DBCheck
 
@@ -25,7 +25,7 @@ def _ident(name: str) -> str:
 
 
 def mysql_row_matches(connect: Callable, table: str, lookup_field: str | dict, fields_to_compare: list | dict,
-                      exists: bool = True, expected: dict | None = None) -> Callable:
+                      exists: bool = True, expected: dict | None = None, optional_fields=()) -> Callable:
     """Check that exactly one row in `table` matches `lookup_field` and has the `fields_to_compare` values.
 
     lookup_field: "id" finds the row where column id = result["id"], or params["id"]
@@ -71,9 +71,8 @@ def mysql_row_matches(connect: Callable, table: str, lookup_field: str | dict, f
             if not row[f + "_matches"]:
                 diff[f] = {"expected": want[f], "got": row[f]}
 
-        if diff:
-            return CheckResult.mismatch(key=key, diff=diff)
-        return CheckResult.verified(key=key)  # no row values: they'd only repeat what matched
+        # No row values beyond the differences: matched values would only repeat what was claimed.
+        return result_for_diff(diff, optional_fields, key=key)
 
     return check
 
@@ -132,7 +131,7 @@ class MySQL(System):
     def check(self, client, check, params, result, row):
         # nullcontext: mysql_row_matches's `with` uses the pass's connection without closing it.
         check_row = mysql_row_matches(lambda: contextlib.nullcontext(client), check.table, check.lookup_field,
-                                      check.fields_to_compare, check.exists, check.expected)
+                                      check.fields_to_compare, check.exists, check.expected, check.optional_fields)
         return check_row(params, result, row)
 
     def is_down(self, error):

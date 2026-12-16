@@ -8,7 +8,7 @@ import pymongo
 from bson import Decimal128, ObjectId
 from pymongo.errors import ConfigurationError, ConnectionFailure, InvalidURI, OperationFailure
 
-from verilays.checks import CheckResult, ConfigError, by_column, lookup_value
+from verilays.checks import CheckResult, ConfigError, by_column, lookup_value, result_for_diff
 from verilays.systems.base import System
 from verilays.systems.db import DBCheck
 
@@ -29,6 +29,17 @@ def _field(document, name):
             return None
         value = value[part]
     return value
+
+
+def _present(document, name):
+    """Whether the document holds the field at all: a missing field and one holding
+    None both read as None through _field, and the evidence says which it was."""
+    value = document
+    for part in name.split("."):
+        if not isinstance(value, dict) or part not in value:
+            return False
+        value = value[part]
+    return True
 
 
 def _plain(value):
@@ -75,7 +86,7 @@ def _same(expected, got):
 
 
 def mongo_document_matches(find: Callable, lookup_field: str | dict, fields_to_compare: list | dict,
-                           exists: bool = True, expected: dict | None = None) -> Callable:
+                           exists: bool = True, expected: dict | None = None, optional_fields=()) -> Callable:
     """Check that exactly one document matches `lookup_field` and has the `fields_to_compare` values.
 
     find: (query, fields) → up to two documents matching query, holding only `fields`
@@ -117,10 +128,11 @@ def mongo_document_matches(find: Callable, lookup_field: str | dict, fields_to_c
             got = _field(document, field)
             if not _same(value, got):
                 diff[field] = {"expected": value, "got": _plain(got)}
+                if not _present(document, field):
+                    diff[field]["absent"] = True
 
-        if diff:
-            return CheckResult.mismatch(key=key, diff=diff)
-        return CheckResult.verified(key=key)  # no document values: they'd only repeat what matched
+        # No document values beyond the differences: matched values would only repeat what was claimed.
+        return result_for_diff(diff, optional_fields, key=key)
 
     return check
 
@@ -178,7 +190,7 @@ class MongoDB(System):
             return list(collection.find(query, projection, limit=2))
 
         check_document = mongo_document_matches(find, check.lookup_field, check.fields_to_compare,
-                                                check.exists, check.expected)
+                                                check.exists, check.expected, check.optional_fields)
         try:
             return check_document(params, result, row)
         except OperationFailure as e:

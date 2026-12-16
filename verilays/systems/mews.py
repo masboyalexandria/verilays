@@ -7,7 +7,7 @@ import uuid
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from verilays.checks import CHECKER_VERSION, CheckResult, ConfigError, DatabaseDown, by_column, lookup_value
+from verilays.checks import CHECKER_VERSION, CheckResult, ConfigError, DatabaseDown, by_column, lookup_value, result_for_diff
 from verilays.systems.base import System, SystemCheck
 
 VERILAYS_MEWS_ENV = "VERILAYS_MEWS"
@@ -56,6 +56,10 @@ class MewsCheck(SystemCheck):
         for field in self.fields_to_compare:
             if field not in RESERVATION_FIELDS:
                 raise ValueError(f"fields_to_compare names {field!r}; a reservation has {', '.join(RESERVATION_FIELDS)}")
+        if "state" in self.optional_fields:
+            # The state is always checked (a canceled reservation must not verify);
+            # demoting it would verify exactly that.
+            raise ValueError("state is always checked and cannot be in optional_fields")
         if self.expected_state not in RESERVATION_STATES:
             raise ValueError(f"expected_state is {self.expected_state!r}; a reservation is one of {', '.join(RESERVATION_STATES)}")
 
@@ -135,7 +139,8 @@ def _compare(reservation, fields_to_compare, expected_state, params, tz):
     return diff
 
 
-def reservation_matches(fetch, time_zone, lookup_field: str | dict, fields_to_compare, expected_state="Confirmed"):
+def reservation_matches(fetch, time_zone, lookup_field: str | dict, fields_to_compare, expected_state="Confirmed",
+                        optional_fields=()):
     """Check that the reservation the tool named has the `fields_to_compare` values.
 
     fetch: reservation id → the reservation as Mews returns it, or None when Mews has no such id.
@@ -158,12 +163,10 @@ def reservation_matches(fetch, time_zone, lookup_field: str | dict, fields_to_co
         if reservation is None:
             return CheckResult.not_found(key=key)
         diff = _compare(reservation, fields_to_compare, expected_state, params, time_zone())
-        if diff:
-            evidence = {"key": key, "diff": diff}
-            if "state" in diff and reservation.get("CancellationReason"):
-                evidence["cancellation_reason"] = reservation["CancellationReason"]
-            return CheckResult.mismatch(**evidence)
-        return CheckResult.verified(key=key)
+        evidence = {"key": key}
+        if "state" in diff and reservation.get("CancellationReason"):
+            evidence["cancellation_reason"] = reservation["CancellationReason"]
+        return result_for_diff(diff, optional_fields, **evidence)
 
     return check
 
@@ -229,7 +232,7 @@ class Mews(System):
 
     def check(self, client, check, params, result, row):
         check_reservation = reservation_matches(client.reservation, client.time_zone, check.lookup_field,
-                                                check.fields_to_compare, check.expected_state)
+                                                check.fields_to_compare, check.expected_state, check.optional_fields)
         return check_reservation(params, result, row)
 
     def is_down(self, error):

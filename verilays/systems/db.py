@@ -33,6 +33,10 @@ class DBCheck(SystemCheck):
             self.env_var = self.url_env
         super().__post_init__()
         self.db, self.url_env = self.instance, self.env_var
+        if not self.exists and self.optional_fields:
+            # A delete check compares no fields; naming optional ones is a setting
+            # mistake, and ignoring it would hide that.
+            raise ValueError("optional_fields needs exists=True; an exists=False delete check compares no fields")
 
     @classmethod
     def from_saved(cls, saved):

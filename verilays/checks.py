@@ -51,6 +51,47 @@ def by_column(names):
     return {name: name for name in names}
 
 
+def validate_optional_fields(optional_fields, fields_to_compare):
+    """The optional_fields a check may keep: record field names from fields_to_compare.
+
+    A name that isn't compared (a typo, or the argument's name where the record's
+    differs) is an error here, at setup: silently ignoring it would leave a field
+    the user believes is watched never watched at all.
+    """
+    if optional_fields is None:
+        return []
+    if not isinstance(optional_fields, list):
+        raise TypeError(f"optional_fields must be a list of field names, got {optional_fields!r}")
+    for name in optional_fields:
+        if not isinstance(name, str):
+            raise TypeError(f"optional_fields names must be str, got {name!r}")
+        if name not in fields_to_compare:
+            compared = ", ".join(fields_to_compare) or "none"
+            raise ValueError(f"optional_fields names {name!r}, which is not in fields_to_compare ({compared})")
+    if len(set(optional_fields)) != len(optional_fields):
+        raise ValueError(f"optional_fields names a field twice: {optional_fields!r}")
+    return list(optional_fields)
+
+
+def result_for_diff(diff, optional_fields=(), **evidence):
+    """The verdict for a compared record: mismatch when a required field differs.
+
+    A difference in an optional field alone still verifies, with the difference
+    recorded as optional_differences ({"expected", "got"}, like diff, plus
+    "absent": True where the record has no such field at all) instead of in diff,
+    so diff — and everything counting it — keeps meaning "a required field is wrong".
+    """
+    optional = {field: diff[field] for field in optional_fields if field in diff}
+    required = {field: value for field, value in diff.items() if field not in optional}
+    if required:
+        evidence["diff"] = required
+    if optional:
+        evidence["optional_differences"] = optional
+    if required:
+        return CheckResult.mismatch(**evidence)
+    return CheckResult.verified(**evidence)
+
+
 def lookup_value(params, result, name):
     if isinstance(result, dict) and name in result:
         return result[name]
@@ -59,7 +100,7 @@ def lookup_value(params, result, name):
     raise LookupError(f"neither result nor params has field {name!r} (result was {result!r})")
 
 
-def check_with_finder(find, lookup_name, compare):
+def check_with_finder(find, lookup_name, compare, optional_fields=()):
     def verify(params, result, row):
         record = find(lookup_value(params, result, lookup_name))
         if record is None:
@@ -73,8 +114,13 @@ def check_with_finder(find, lookup_name, compare):
             if field in record and record[field] == expected:
                 continue
             diff[field] = {"expected": expected, "got": record.get(field)}
-        if diff:
-            return CheckResult.mismatch(diff=diff)
-        return CheckResult("verified", {field: record[field] for field in compare})
+            if field not in record:
+                diff[field]["absent"] = True
+        # An absent optional field verifies like a different one, recorded the same way.
+        res = result_for_diff(diff, optional_fields)
+        if res.status == "verified":
+            evidence = {field: record.get(field) for field in compare}
+            return CheckResult.verified(**{**evidence, **res.evidence})
+        return res
 
     return verify

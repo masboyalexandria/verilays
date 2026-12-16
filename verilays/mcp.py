@@ -68,7 +68,11 @@ SUMMARY_DESCRIPTION = (
     " mismatch or verified before their deadline, and missing or mismatch inside their late window);"
     " a mismatch here may still turn verified, and a missing or mismatch in its late window may still"
     " turn verified_late, so neither is broken yet."
-    " systems: where the tool's actions were checked (postgres, google_calendar, or a custom check's"
+    " optional_differences, only when a compared field was marked optional and differed: per field, how"
+    " many final actions verified (or mismatched on a required field) with that optional difference, and"
+    " the newest one's example_action_id. An optional difference alone is not a failure, so it never"
+    " counts in needs_attention or by_field; a rising count means the optional field drifts more than"
+    " expected. systems: where the tool's actions were checked (postgres, google_calendar, or a custom check's"
     " system name)."
     " When you report to the user: lead with each tool's needs_attention and compare it with"
     " previous_window (5 mismatches against 0 before means something just broke, 5 against 5 is how it"
@@ -137,8 +141,9 @@ def list_actions(dsn, status=None, tool=None, run_id=None, since=None, include_p
 def summary(dsn, since=None):
     """{tool: {"needs_attention": {status: {"count", "oldest", "by_field"?}}, "verified": n,
     "verified_late": n, "still_checking": {status: n}, "systems": [...],
+    "optional_differences"?: {field: {"count", "example_action_id"}},
     "previous_window"?: {status: n}}}, each action counted once. by_field is there only for
-    diffs; previous_window only with since."""
+    diffs; optional_differences only when an optional field differed; previous_window only with since."""
     if since is None:
         where, current, values = "TRUE", "TRUE", {}
     else:
@@ -196,6 +201,20 @@ def summary(dsn, since=None):
             " ORDER BY a.action_type, a.status, f.field",
             values,
         ).fetchall()
+        # Optional differences on final compared verdicts, counted apart from by_field:
+        # the required fields matched, so these are drift to watch, not failures.
+        optional_rows = conn.execute(
+            "SELECT a.action_type AS tool, f.field, count(*) AS n,"
+            " (array_agg(a.action_id ORDER BY a.created_at DESC))[1] AS example"
+            " FROM verilays_actions a"
+            " CROSS JOIN jsonb_object_keys(a.evidence->'optional_differences') AS f(field)"
+            f" WHERE {where} AND {current} AND {FINAL}"
+            " AND a.status IN ('verified', 'verified_late', 'mismatch')"
+            " AND jsonb_typeof(a.evidence->'optional_differences') = 'object'"
+            " GROUP BY a.action_type, f.field"
+            " ORDER BY a.action_type, f.field",
+            values,
+        ).fetchall()
 
     tools = {}
     for row in rows:
@@ -213,6 +232,12 @@ def summary(dsn, since=None):
             tool[row["status"]] = row["n"]
         else:
             tool["needs_attention"][row["status"]] = {"count": row["n"], "oldest": _ago(row["age"])}
+    for row in optional_rows:
+        if row["tool"] in tools:
+            tools[row["tool"]].setdefault("optional_differences", {})[row["field"]] = {
+                "count": row["n"],
+                "example_action_id": str(row["example"]),
+            }
     for row in field_rows:
         by_field = tools[row["tool"]]["needs_attention"][row["status"]].setdefault("by_field", {})
         # None when the field has matched since its last failure: it's fixed.
@@ -262,6 +287,7 @@ def _shape(row):
         "checker_version": row["checker_version"],
         "reason": attention_line(row),
         "diff": evidence.get("diff"),
+        "optional_differences": evidence.get("optional_differences"),
         "params": row["params"],
         "run_id": row["run_id"],
         "span_id": row["span_id"],

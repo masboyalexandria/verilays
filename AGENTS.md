@@ -16,7 +16,7 @@ Setup is in the README, under "Use it on your agent". When you explain Verilays,
 
 Which check to use:
 
-- **The tool writes to Postgres** (including Supabase, Neon and RDS): `@verilays.action.postgres(...)`. Use `exists=False` for a delete tool, and `expected={...}` for a value the tool sets that isn't one of its arguments.
+- **The tool writes to Postgres** (including Supabase, Neon and RDS): `@verilays.action.postgres(...)`. Use `exists=False` for a delete tool, and `expected={...}` for a value the tool sets that isn't one of its arguments. `optional_fields=[...]` marks compared fields whose difference alone still verifies (recorded as `optional_differences`); leave self-changing fields like `updated_at` out of `fields_to_compare` entirely.
 - **The tool writes anywhere else** (a calendar, a booking API, another database): `@verilays.action(..., verify=fn)`, where `fn(params, result, row)` reads the record back through that system's own client and returns a `CheckResult`. Then run the worker with `--app <module>`, so it can import `fn`, or inside the agent with `verilays.init(dsn, worker_every=10)`.
 
 Put the Verilays decorator directly on the function, under any framework decorator such as LangChain's `@tool`. The exception is a decorator that opens a transaction (DBOS `@transaction`, Django `@atomic`): put Verilays above it, or `check_now` checks before the commit and never sees the write. On a LangGraph node, use `verilays.langgraph.postgres(...)` or `verilays.langgraph(...)`: the same decorators, but they read the checked fields from the node's state.
