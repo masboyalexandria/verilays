@@ -185,6 +185,20 @@ def test_a_missing_payment_intent_reads_as_none(monkeypatch):
     assert retrieve("pi_nope") is None
 
 
+def test_a_payment_in_the_other_mode_is_a_config_error_naming_the_variable(monkeypatch):
+    import stripe as stripe_sdk
+
+    def other_mode(payment_intent_id, api_key=None):
+        raise stripe_sdk.InvalidRequestError(
+            "No such payment_intent: 'pi_live'; a similar object exists in live mode, "
+            "but a test mode key was used to make this request.", "id", http_status=404)
+
+    monkeypatch.setattr(stripe_sdk.PaymentIntent, "retrieve", staticmethod(other_mode))
+    retrieve = stripe_system.Stripe().connect("rk_test_x", "VERILAYS_STRIPE")
+    with pytest.raises(ConfigError, match="VERILAYS_STRIPE"):
+        retrieve("pi_live")
+
+
 def keys_read(monkeypatch, saved_check):
     """The keys the worker connects with for one saved check: each variable holds its own name."""
     for env in ("VERILAYS_STRIPE", "VERILAYS_STRIPE_EU", "STRIPE_RESTRICTED_KEY"):

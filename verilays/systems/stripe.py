@@ -111,6 +111,10 @@ class Stripe(System):
                 intent = stripe.PaymentIntent.retrieve(payment_intent_id, api_key=value)
             except stripe.InvalidRequestError as e:
                 if e.http_status == 404:
+                    # The payment is there, on the key's other mode: the setting is wrong, not the agent.
+                    if "a similar object exists in" in str(e):
+                        raise ConfigError(f"the payment is in the other Stripe mode from the key in {env}; "
+                                          f"set it to a key for the mode the agent charges in") from None
                     return None
                 raise
             except stripe.AuthenticationError:
