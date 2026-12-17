@@ -176,8 +176,9 @@ def _check_row(conn, row, now, connections, platforms=()):
                  row["action_id"], row["action_type"], e)
         return
     except ConfigError as e:
-        # A verified stays verified: check_error rows go back to pending when the worker restarts.
-        status = "verified" if row["status"] == "verified" else "check_error"
+        # A verdict already reached stays, so a broken config can't hide a missing or mismatch:
+        # check_error rows go back to pending when the worker restarts.
+        status = row["status"] if row["status"] in ("verified", "missing", "mismatch") else "check_error"
         error = str(e)
         log.warning("action %s/%s → %s: %s (fix the worker's config and restart it)",
                     row["action_id"], row["action_type"], status, e)

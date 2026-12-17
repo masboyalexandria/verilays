@@ -566,6 +566,21 @@ def test_config_error_on_a_verified_action_keeps_it_verified(bookings, monkeypat
     assert row["error"]
 
 
+def test_config_error_on_a_missing_action_in_its_late_window_keeps_it_missing(bookings, monkeypatch):
+    monkeypatch.setenv("VERILAYS_POSTGRES_BOOKINGS", DSN)
+    postgres_tool()(room=4, start_time="10:00")
+    bookings.execute("DELETE FROM bookings")
+    run_once(now=only_row(bookings)["deadline_at"])
+    assert only_row(bookings)["status"] == "missing"
+
+    monkeypatch.delenv("VERILAYS_POSTGRES_BOOKINGS")
+    run_once(now=only_row(bookings)["deadline_at"] + SECOND)
+
+    row = only_row(bookings)
+    assert row["status"] == "missing"  # a broken worker config doesn't hide the missing booking
+    assert row["error"]
+
+
 def test_check_that_raises_keeps_a_provisional_mismatch(db):
     crm = {"down": False}
 

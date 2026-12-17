@@ -23,6 +23,7 @@ def test_default_returns_final_failures_and_verified_duplicates_but_not_plain_ve
     seed(db, "create_booking", "failed", error="RuntimeError('api down')")
     seed(db, "create_booking", "expired", error="ConnectionError('crm is down')")
     seed(db, "create_booking", "ambiguous", evidence={"changed_after_verify": True})
+    seed(db, "create_booking", "check_error", error="VERILAYS_POSTGRES_BOOKINGS is not set")
     seed(db, "create_booking", "mismatch", seconds_ago=PAST_DEADLINE,
          evidence={"diff": {"room": {"expected": 4, "got": 5}}})
     first = seed(db, "create_booking", "verified", params={"room": 9}, seconds_ago=PAST_DEADLINE + 15)
@@ -31,7 +32,7 @@ def test_default_returns_final_failures_and_verified_duplicates_but_not_plain_ve
 
     result = list_actions(DSN)
 
-    assert statuses(result) == ["ambiguous", "expired", "failed", "mismatch", "missing", "verified"]
+    assert statuses(result) == ["ambiguous", "check_error", "expired", "failed", "mismatch", "missing", "verified"]
     duplicate = next(a for a in result["actions"] if a["status"] == "verified")
     assert duplicate["action_id"] == str(second)
     assert duplicate["duplicate_of"] == str(first)
@@ -42,7 +43,6 @@ def test_default_returns_final_failures_and_verified_duplicates_but_not_plain_ve
 def test_verdicts_that_can_still_change_are_left_out(db):
     seed(db, "create_booking", "mismatch", evidence={"diff": {}})  # before its deadline
     seed(db, "create_booking", "pending")
-    seed(db, "create_booking", "check_error", error="VERILAYS_POSTGRES_BOOKINGS is not set")
     first = seed(db, "create_booking", "verified", params={"room": 9}, seconds_ago=15)
     seed(db, "create_booking", "verified", params={"room": 9}, duplicate_of=first)  # before its deadline
 
