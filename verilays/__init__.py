@@ -306,7 +306,8 @@ def _action(tool_name: str | None = None, *, system: str, verify: Callable | Non
                 arguments = _arguments(name, bound, from_state)
                 try:
                     result = await fn(*args, **kwargs)  # the only real difference: await
-                except Exception as e:
+                # A cancelled call (a timeout) may have written already, so it's recorded too.
+                except (Exception, asyncio.CancelledError) as e:
                     _record(name, system, arguments, None, deadline, status="failed", error=repr(e),
                             check=check, run_id=run_id, span_id=span_id, saved_fields=saved_fields)
                     raise
