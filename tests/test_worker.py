@@ -907,7 +907,7 @@ def test_same_booking_within_the_window_is_a_duplicate_of_the_first(bookings, mo
 
 
 def test_same_booking_outside_the_window_is_not_a_duplicate(bookings, monkeypatch):
-    a, b = book_twice(bookings, monkeypatch, gap=datetime.timedelta(minutes=2))
+    a, b = book_twice(bookings, monkeypatch, gap=datetime.timedelta(hours=25))
 
     assert b["duplicate_of"] is None
 

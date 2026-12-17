@@ -206,3 +206,23 @@ def test_a_row_saved_with_account_reads_that_accounts_key(monkeypatch):
     saved = {"account": "eu", "lookup_field": "payment_intent_id", "fields_to_compare": {"amount": "amount"}}
 
     assert keys_read(monkeypatch, saved) == ["VERILAYS_STRIPE_EU"]
+
+
+def test_the_same_charge_twice_is_a_duplicate_of_the_first(db, monkeypatch):
+    intents = {"pi_1": INTENT, "pi_2": {**INTENT, "id": "pi_2"}}
+    monkeypatch.setattr(stripe_system.Stripe, "connect", lambda self, value, env: intents.get)
+    monkeypatch.setenv("VERILAYS_STRIPE", "rk_test")
+    payment_intent_ids = iter(["pi_1", "pi_2"])
+
+    @verilays.action.stripe(lookup_field="payment_intent_id", fields_to_compare=["amount", "currency", "customer"])
+    def charge_customer(amount, currency, customer):
+        return {"payment_intent_id": next(payment_intent_ids)}
+
+    charge_customer(4900, "usd", "cus_123")
+    charge_customer(4900, "usd", "cus_123")  # the agent retries
+    run_once()
+
+    first, second = db.execute("SELECT * FROM verilays_actions ORDER BY created_at").fetchall()
+    assert (first["status"], second["status"]) == ("verified", "verified")
+    assert first["duplicate_of"] is None
+    assert second["duplicate_of"] == first["action_id"]

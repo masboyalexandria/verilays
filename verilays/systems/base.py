@@ -13,6 +13,7 @@ class SystemCheck:
     fields_to_compare: list | dict
     instance: str | None = None
     env_var: str | None = None
+    duplicate_window: str = "24h"
 
     def __post_init__(self):
         # Type hints only warn in the editor; this makes a wrong type fail when the tool's file loads.

@@ -349,7 +349,7 @@ def _leave_unchecked(fn, tool_name, error):
 def _postgres(tool_name: str | None = None, *, table: str, instance: str | None = None, env_var: str | None = None,
               db: str | None = None, url_env: str | None = None,
               lookup_field: str | dict, fields_to_compare: list[str] | dict | None = None,
-              deadline: str = "1m", duplicate_window: str = "1m", exists: bool = True,
+              deadline: str = "1m", duplicate_window: str = "24h", exists: bool = True,
               expected: dict | None = None, from_state: bool = False, check_now: bool = False) -> Callable:
     """The worker reads the database's URL from VERILAYS_POSTGRES and checks the row with pg_row_matches.
 
@@ -390,7 +390,7 @@ def _postgres(tool_name: str | None = None, *, table: str, instance: str | None 
 def _mysql(tool_name: str | None = None, *, table: str, instance: str | None = None, env_var: str | None = None,
            db: str | None = None, url_env: str | None = None,
            lookup_field: str | dict, fields_to_compare: list[str] | dict | None = None,
-           deadline: str = "1m", duplicate_window: str = "1m", exists: bool = True,
+           deadline: str = "1m", duplicate_window: str = "24h", exists: bool = True,
            expected: dict | None = None, from_state: bool = False, check_now: bool = False) -> Callable:
     """The worker reads the database's URL from VERILAYS_MYSQL and checks the row with mysql_row_matches.
 
@@ -431,7 +431,7 @@ def _mysql(tool_name: str | None = None, *, table: str, instance: str | None = N
 def _mongodb(tool_name: str | None = None, *, collection: str, instance: str | None = None, env_var: str | None = None,
              db: str | None = None, url_env: str | None = None,
              lookup_field: str | dict, fields_to_compare: list[str] | dict | None = None,
-             deadline: str = "1m", duplicate_window: str = "1m", exists: bool = True,
+             deadline: str = "1m", duplicate_window: str = "24h", exists: bool = True,
              expected: dict | None = None, from_state: bool = False, check_now: bool = False) -> Callable:
     """The worker reads the database's URL from VERILAYS_MONGODB and checks the document with mongo_document_matches.
 
@@ -473,8 +473,8 @@ def _mongodb(tool_name: str | None = None, *, collection: str, instance: str | N
 
 def _google_calendar(tool_name: str | None = None, *, instance: str | None = None, env_var: str | None = None,
                      calendar: str | None = None, lookup_field: str | dict | None = None,
-                     fields_to_compare: list[str] | dict, deadline: str = "1m", from_state: bool = False,
-                     check_now: bool = False) -> Callable:
+                     fields_to_compare: list[str] | dict, deadline: str = "1m", duplicate_window: str = "24h",
+                     from_state: bool = False, check_now: bool = False) -> Callable:
     """The worker reads the calendar's id from VERILAYS_GOOGLE_CALENDAR and checks the event in it.
 
     instance: only when the agent books into more than one calendar; instance="support" reads
@@ -488,13 +488,16 @@ def _google_calendar(tool_name: str | None = None, *, instance: str | None = Non
     fields_to_compare: ["start", "attendee_email"] when the arguments share the event fields' names,
     {"start": "start_time"} (event field: argument) when they don't.
     The fields: start, end, title, attendee_email, attendee_name.
+    duplicate_window: an earlier call with the same fields_to_compare values within this time
+    marks the later one as its duplicate, as when a retry books the same meeting twice.
     check_now: also check the event right after the tool returns, for the run's note to the LLM.
     """
     # Fail open: a mistake here must not break the tool, only leave it unchecked.
     try:
         parse_duration(deadline)
+        parse_duration(duplicate_window)
         check = GoogleCalendarCheck(instance=instance, env_var=env_var, calendar=calendar, lookup_field=lookup_field,
-                                    fields_to_compare=fields_to_compare)
+                                    fields_to_compare=fields_to_compare, duplicate_window=duplicate_window)
     except (TypeError, ValueError) as e:
         error = e  # `e` is cleared when the except block ends
         return lambda fn: _leave_unchecked(fn, tool_name, error)
@@ -512,7 +515,8 @@ def _google_calendar(tool_name: str | None = None, *, instance: str | None = Non
 def _stripe(tool_name: str | None = None, *, instance: str | None = None, env_var: str | None = None,
             account: str | None = None, lookup_field: str | dict,
             fields_to_compare: list[str] | dict, expected_status: str = "succeeded",
-            deadline: str = "1m", from_state: bool = False, check_now: bool = False) -> Callable:
+            deadline: str = "1m", duplicate_window: str = "24h", from_state: bool = False,
+            check_now: bool = False) -> Callable:
     """The worker reads a restricted read-only Stripe key from VERILAYS_STRIPE and checks the PaymentIntent.
 
     instance: only when the agent charges more than one Stripe account; instance="eu" reads
@@ -530,13 +534,17 @@ def _stripe(tool_name: str | None = None, *, instance: str | None = None, env_va
     ("requires_capture"). The status is always checked, so a payment still processing never verifies;
     it is rechecked until the deadline, then reported as a mismatch naming its status. A tool that
     takes the status as an argument can compare "status" in fields_to_compare instead.
+    duplicate_window: an earlier call with the same fields_to_compare values within this time
+    marks the later one as its duplicate, as when a retry charges the customer twice.
     check_now: also check the payment right after the tool returns, for the run's note to the LLM.
     """
     # Fail open: a mistake here must not break the tool, only leave it unchecked.
     try:
         parse_duration(deadline)
+        parse_duration(duplicate_window)
         check = StripeCheck(instance=instance, env_var=env_var, account=account, lookup_field=lookup_field,
-                            fields_to_compare=fields_to_compare, expected_status=expected_status)
+                            fields_to_compare=fields_to_compare, expected_status=expected_status,
+                            duplicate_window=duplicate_window)
     except (TypeError, ValueError) as e:
         error = e  # `e` is cleared when the except block ends
         return lambda fn: _leave_unchecked(fn, tool_name, error)
@@ -550,7 +558,7 @@ def _stripe(tool_name: str | None = None, *, instance: str | None = None, env_va
 def _mews(tool_name: str | None = None, *, instance: str | None = None, env_var: str | None = None,
           hotel: str | None = None, lookup_field: str | dict,
           fields_to_compare: list[str] | dict, expected_state: str = "Confirmed",
-          deadline: str = "1m", duplicate_window: str = "1m", from_state: bool = False,
+          deadline: str = "1m", duplicate_window: str = "24h", from_state: bool = False,
           check_now: bool = False) -> Callable:
     """The worker reads the reservation back from Mews with VERILAYS_MEWS_CLIENT_TOKEN and the
     hotel's access token in VERILAYS_MEWS, and checks it.

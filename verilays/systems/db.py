@@ -13,7 +13,6 @@ class DBCheck(SystemCheck):
     """
     db: str | None = None
     url_env: str | None = None
-    duplicate_window: str = "1m"
     exists: bool = True
     expected: dict | None = None
 

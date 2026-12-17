@@ -50,7 +50,7 @@ def test_action_mysql_saves_its_check_in_the_row_and_needs_no_verify(db):
     assert row["system"] == "mysql"
     assert row["check"] == {"instance": "bookings", "env_var": None, "db": "bookings", "url_env": None, "table": "bookings", "lookup_field": {"id": "id"},
                             "fields_to_compare": {"room": "room", "start_time": "start_time"},
-                            "duplicate_window": "1m",
+                            "duplicate_window": "24h",
                             "exists": True, "expected": None}
     assert verilays.registry == {}
 
