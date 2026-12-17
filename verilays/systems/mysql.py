@@ -7,6 +7,7 @@ import pymysql
 from pymysql.cursors import DictCursor
 
 from verilays.checks import CheckResult, ConfigError, by_column, lookup_value
+from verilays.lookback.normalize import same
 from verilays.systems.base import System
 from verilays.systems.db import DBCheck
 
@@ -46,17 +47,13 @@ def mysql_row_matches(connect: Callable, table: str, lookup_field: str | dict, f
         lookup = lookup_value(params, result, lookup_name)
         key = {lookup_column: lookup}
         want = {**{column: params[argument] for column, argument in compare.items()}, **(expected or {})}
-        # MySQL does the comparing, so "10:00" matches a TIME column holding 10:00:00.
-        # <=> is MySQL's null-safe equals: NULL matches NULL, where = would match nothing.
-        # Each field comes back twice: room (the value as text) and room_matches (1 or 0).
-        cols = ", ".join(
-            f"CAST({_ident(f)} AS CHAR) AS {_ident(f)}, {_ident(f)} <=> %s AS {_ident(f + '_matches')}"
-            for f in want
-        ) if want else "1"
+        # Each field comes back as text and is compared here with same(), not by MySQL: MySQL's
+        # comparison reads "12 B" as 12 and, by the column's collation, ignores case and accents.
+        cols = ", ".join(f"CAST({_ident(f)} AS CHAR) AS {_ident(f)}" for f in want) if want else "1"
         query = f"SELECT {cols} FROM {_ident(table)} WHERE {_ident(lookup_column)} = %s LIMIT 2"
         with connect() as conn:
             with conn.cursor(DictCursor) as cursor:
-                cursor.execute(query, [*want.values(), lookup])
+                cursor.execute(query, [lookup])
                 rows = cursor.fetchall()
 
         if not exists:
@@ -68,7 +65,7 @@ def mysql_row_matches(connect: Callable, table: str, lookup_field: str | dict, f
         row = rows[0]
         diff = {}
         for f in want:
-            if not row[f + "_matches"]:
+            if not same(want[f], row[f])[0]:
                 diff[f] = {"expected": want[f], "got": row[f]}
 
         if diff:
