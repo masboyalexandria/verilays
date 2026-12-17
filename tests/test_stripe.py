@@ -92,10 +92,15 @@ def test_no_payment_intent_with_that_id_is_not_found():
     assert check([INTENT])(PARAMS, {"payment_intent_id": "pi_nope"}, None).status == "not_found"
 
 
-def test_an_argument_left_as_none_is_not_compared():
-    params = {**PARAMS, "description": None}
-    compare = ("amount", "currency", "customer", "description")
-    assert check([INTENT], fields_to_compare=compare)(params, RESULT, None).status == "verified"
+def test_no_customer_claimed_but_charged_to_one_is_a_mismatch():
+    result = check([INTENT])({**PARAMS, "customer": None}, RESULT, None)
+    assert result.status == "mismatch"
+    assert result.evidence["diff"] == {"customer": {"expected": None, "got": "cus_123"}}
+
+
+def test_no_customer_claimed_and_none_in_stripe_is_verified():
+    guest = {**INTENT, "customer": None}
+    assert check([guest])({**PARAMS, "customer": None}, RESULT, None).status == "verified"
 
 
 @pytest.mark.parametrize("bad", [

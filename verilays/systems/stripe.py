@@ -44,8 +44,6 @@ class StripeCheck(SystemCheck):
 
 
 def _same(field, expected, got):
-    if got is None:
-        return False
     if field == "currency":
         # Stripe stores currencies lowercase; an agent passing "USD" means the same money.
         return str(expected).lower() == str(got).lower()
@@ -54,14 +52,14 @@ def _same(field, expected, got):
 
 def _compare(intent, fields_to_compare, expected_status, params):
     """{field: {"expected", "got"}} for each compared field the PaymentIntent has differently.
-    An argument left as None isn't compared. The status is always compared: against its
+    An argument left as None is compared too: it matches only a field Stripe has empty.
+    The status is always compared: against its
     argument when fields_to_compare names one, else against expected_status — a payment
     still processing must not read as verified just because its amount is right.
     """
     expected = {}
     for field, argument in fields_to_compare.items():
-        if params[argument] is not None:
-            expected[field] = params[argument]
+        expected[field] = params.get(argument)
     if "status" not in expected:
         expected["status"] = expected_status
 
