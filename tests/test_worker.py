@@ -907,7 +907,7 @@ def test_same_booking_within_the_window_is_a_duplicate_of_the_first(bookings, mo
 
 
 def test_same_booking_outside_the_window_is_not_a_duplicate(bookings, monkeypatch):
-    a, b = book_twice(bookings, monkeypatch, gap=datetime.timedelta(hours=25))
+    a, b = book_twice(bookings, monkeypatch, gap=datetime.timedelta(minutes=6))
 
     assert b["duplicate_of"] is None
 
@@ -931,7 +931,7 @@ def test_no_fields_to_compare_is_never_a_duplicate(bookings, monkeypatch):
 
 
 def test_duplicate_window_is_set_per_action(bookings, monkeypatch):
-    a, b = book_twice(bookings, monkeypatch, gap=datetime.timedelta(minutes=2), duplicate_window="5m")
+    a, b = book_twice(bookings, monkeypatch, gap=datetime.timedelta(minutes=7), duplicate_window="10m")
 
     assert b["duplicate_of"] == a["action_id"]
 

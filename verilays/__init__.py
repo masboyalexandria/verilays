@@ -349,7 +349,7 @@ def _leave_unchecked(fn, tool_name, error):
 def _postgres(tool_name: str | None = None, *, table: str, instance: str | None = None, env_var: str | None = None,
               db: str | None = None, url_env: str | None = None,
               lookup_field: str | dict, fields_to_compare: list[str] | dict | None = None,
-              deadline: str = "1m", duplicate_window: str = "24h", exists: bool = True,
+              deadline: str = "1m", duplicate_window: str = "5m", exists: bool = True,
               expected: dict | None = None, from_state: bool = False, check_now: bool = False) -> Callable:
     """The worker reads the database's URL from VERILAYS_POSTGRES and checks the row with pg_row_matches.
 
@@ -390,7 +390,7 @@ def _postgres(tool_name: str | None = None, *, table: str, instance: str | None 
 def _mysql(tool_name: str | None = None, *, table: str, instance: str | None = None, env_var: str | None = None,
            db: str | None = None, url_env: str | None = None,
            lookup_field: str | dict, fields_to_compare: list[str] | dict | None = None,
-           deadline: str = "1m", duplicate_window: str = "24h", exists: bool = True,
+           deadline: str = "1m", duplicate_window: str = "5m", exists: bool = True,
            expected: dict | None = None, from_state: bool = False, check_now: bool = False) -> Callable:
     """The worker reads the database's URL from VERILAYS_MYSQL and checks the row with mysql_row_matches.
 
@@ -431,7 +431,7 @@ def _mysql(tool_name: str | None = None, *, table: str, instance: str | None = N
 def _mongodb(tool_name: str | None = None, *, collection: str, instance: str | None = None, env_var: str | None = None,
              db: str | None = None, url_env: str | None = None,
              lookup_field: str | dict, fields_to_compare: list[str] | dict | None = None,
-             deadline: str = "1m", duplicate_window: str = "24h", exists: bool = True,
+             deadline: str = "1m", duplicate_window: str = "5m", exists: bool = True,
              expected: dict | None = None, from_state: bool = False, check_now: bool = False) -> Callable:
     """The worker reads the database's URL from VERILAYS_MONGODB and checks the document with mongo_document_matches.
 
@@ -473,7 +473,7 @@ def _mongodb(tool_name: str | None = None, *, collection: str, instance: str | N
 
 def _google_calendar(tool_name: str | None = None, *, instance: str | None = None, env_var: str | None = None,
                      calendar: str | None = None, lookup_field: str | dict | None = None,
-                     fields_to_compare: list[str] | dict, deadline: str = "1m", duplicate_window: str = "24h",
+                     fields_to_compare: list[str] | dict, deadline: str = "1m", duplicate_window: str = "5m",
                      from_state: bool = False, check_now: bool = False) -> Callable:
     """The worker reads the calendar's id from VERILAYS_GOOGLE_CALENDAR and checks the event in it.
 
@@ -515,7 +515,7 @@ def _google_calendar(tool_name: str | None = None, *, instance: str | None = Non
 def _stripe(tool_name: str | None = None, *, instance: str | None = None, env_var: str | None = None,
             account: str | None = None, lookup_field: str | dict,
             fields_to_compare: list[str] | dict, expected_status: str = "succeeded",
-            deadline: str = "1m", duplicate_window: str = "24h", from_state: bool = False,
+            deadline: str = "1m", duplicate_window: str = "5m", from_state: bool = False,
             check_now: bool = False) -> Callable:
     """The worker reads a restricted read-only Stripe key from VERILAYS_STRIPE and checks the PaymentIntent.
 
@@ -558,7 +558,7 @@ def _stripe(tool_name: str | None = None, *, instance: str | None = None, env_va
 def _mews(tool_name: str | None = None, *, instance: str | None = None, env_var: str | None = None,
           hotel: str | None = None, lookup_field: str | dict,
           fields_to_compare: list[str] | dict, expected_state: str = "Confirmed",
-          deadline: str = "1m", duplicate_window: str = "24h", from_state: bool = False,
+          deadline: str = "1m", duplicate_window: str = "5m", from_state: bool = False,
           check_now: bool = False) -> Callable:
     """The worker reads the reservation back from Mews with VERILAYS_MEWS_CLIENT_TOKEN and the
     hotel's access token in VERILAYS_MEWS, and checks it.
