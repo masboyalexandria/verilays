@@ -10,6 +10,7 @@ from psycopg.rows import dict_row
 import verilays
 from verilays import cloud, otel, webhook
 from verilays.checks import CHECKER_VERSION, CheckResult, ConfigError, DatabaseDown
+from verilays.lookback.normalize import same
 from verilays.platforms import PLATFORMS
 from verilays.systems import SYSTEMS
 from verilays.systems.google_calendar import GoogleCalendarCheck
@@ -362,17 +363,20 @@ def _find_earlier_duplicate(conn, row):
         return None
     # shortcut: every field in fields_to_compare counts, so a different `notes` hides a duplicate;
     # add a separate list of identity fields if that bites.
-    same_values = {argument: row["params"].get(argument) for argument in check.fields_to_compare.values()}
+    arguments = check.fields_to_compare.values()
     window = verilays.parse_duration(check.duplicate_window)
     earlier = conn.execute(
-        "SELECT action_id FROM verilays_actions"
-        " WHERE action_type = %s AND params @> %s AND status <> 'failed'"
+        "SELECT action_id, params FROM verilays_actions"
+        " WHERE action_type = %s AND status <> 'failed'"
         " AND (created_at, action_id) < (%s, %s) AND created_at >= %s"
-        " ORDER BY created_at, action_id LIMIT 1",
-        (row["action_type"], _jsonb(same_values), row["created_at"], row["action_id"],
-         row["created_at"] - window),
-    ).fetchone()
-    return earlier["action_id"] if earlier else None
+        " ORDER BY created_at, action_id",
+        (row["action_type"], row["created_at"], row["action_id"], row["created_at"] - window),
+    ).fetchall()
+    # Compared like the look-back does, so a retry that rewords a value ("10:00" vs "10:00:00") still counts.
+    for candidate in earlier:
+        if all(same(row["params"].get(a), candidate["params"].get(a))[0] for a in arguments):
+            return candidate["action_id"]
+    return None
 
 
 def retry_check_errors():
