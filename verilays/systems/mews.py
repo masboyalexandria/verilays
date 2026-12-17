@@ -44,7 +44,6 @@ class MewsCheck(SystemCheck):
     """
     hotel: str | None = None
     expected_state: str = "Confirmed"
-    duplicate_window: str = "1m"
 
     def __post_init__(self):
         if self.hotel is not None and self.instance is not None:

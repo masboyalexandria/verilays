@@ -209,3 +209,21 @@ def test_a_row_saved_with_calendar_reads_that_calendars_id(monkeypatch):
     saved = {"calendar": "sales", "lookup_field": "event_id", "fields_to_compare": {"start": "start"}}
 
     assert calendars_read(monkeypatch, saved) == ["VERILAYS_GOOGLE_CALENDAR_SALES"]
+
+
+def test_the_same_meeting_twice_is_a_duplicate_of_the_first(db, monkeypatch):
+    monkeypatch.setattr(google_calendar, "_service", lambda: FakeCalendar([EVENT, {**EVENT, "id": "evt2"}]))
+    monkeypatch.setenv("VERILAYS_GOOGLE_CALENDAR", CALENDAR_ID)
+    event_ids = iter(["evt1", "evt2"])
+
+    @verilays.action.google_calendar(lookup_field="event_id", fields_to_compare=["start", "attendee_email"])
+    def book_meeting(start, attendee_email):
+        return {"event_id": next(event_ids)}
+
+    book_meeting(SEVEN_UTC, "dana@example.com")
+    book_meeting(SEVEN_UTC, "dana@example.com")  # the agent retries
+    run_once()
+
+    first, second = db.execute("SELECT * FROM verilays_actions ORDER BY created_at").fetchall()
+    assert first["duplicate_of"] is None
+    assert second["duplicate_of"] == first["action_id"]
