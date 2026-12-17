@@ -1,4 +1,4 @@
-"""Sends each final failure to the URL in VERILAYS_WEBHOOK_URL, as a JSON POST."""
+"""Sends each final failure, and each check the worker's config stopped, to the URL in VERILAYS_WEBHOOK_URL, as a JSON POST."""
 import json
 import urllib.request
 from dataclasses import dataclass
@@ -20,6 +20,8 @@ WHAT_HAPPENED = {
                  " Someone else may have changed it.",
     "expired": "said it wrote a record to {system}, but we couldn't check it:"
                " the check kept failing until the deadline.",
+    "check_error": "said it wrote a record to {system}, but we couldn't check it: the worker is set up wrong."
+                   " Fix its settings and restart it; the check runs again then.",
 }
 
 

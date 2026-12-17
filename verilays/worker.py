@@ -243,9 +243,10 @@ def _deliver(conn, now, url, to):
     """
     # Where final verdicts are sent: the flag marking a row sent, the statuses that are
     # final as soon as they are set, and the module whose send(url, row) posts it.
-    # The webhook gets only failures; the cloud gets every verdict, verified included.
+    # The webhook gets only failures, and check_error so someone fixes the worker's config;
+    # the cloud gets every verdict, verified included.
     destinations = {
-        "webhook": ("notified", ("ambiguous", "expired"), webhook),
+        "webhook": ("notified", ("ambiguous", "expired", "check_error"), webhook),
         "cloud": ("cloud_sent", ("verified", "verified_late", "ambiguous", "expired"), cloud),
     }
 
@@ -375,10 +376,12 @@ def _find_earlier_duplicate(conn, row):
 
 
 def retry_check_errors():
-    """Move check_error rows back to pending. Called when the worker starts: its config may be fixed now."""
+    """Move check_error rows back to pending. Called when the worker starts: its config may be fixed now.
+    notified is cleared so the verdict the new check reaches is sent too, not only the check_error.
+    """
     with psycopg.connect(verilays._dsn) as conn:
         count = conn.execute(
-            "UPDATE verilays_actions SET status = 'pending', error = NULL, updated_at = now()"
+            "UPDATE verilays_actions SET status = 'pending', error = NULL, notified = false, updated_at = now()"
             " WHERE status = 'check_error'"
         ).rowcount
     if count:

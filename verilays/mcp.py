@@ -12,8 +12,9 @@ MAX_LIMIT = 500
 # A final verdict can't change any more. verified_late, ambiguous, expired and failed are final when set.
 # verified is final once the deadline passes. missing and mismatch are final once the late deadline
 # passes (as long again after the deadline as the action had before it); before that, a later check
-# can still find the write and make it verified_late.
-FINAL = ("(a.status IN ('verified_late', 'ambiguous', 'expired', 'failed')"
+# can still find the write and make it verified_late. check_error isn't a verdict, but it needs
+# attention: nothing is checked until the worker's config is fixed.
+FINAL = ("(a.status IN ('verified_late', 'ambiguous', 'expired', 'failed', 'check_error')"
          " OR (a.status = 'verified' AND a.deadline_at <= now())"
          " OR (a.status IN ('missing', 'mismatch')"
          "     AND a.deadline_at + (a.deadline_at - a.created_at) <= now()))")
