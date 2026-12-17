@@ -176,9 +176,8 @@ def _check_row(conn, row, now, connections, platforms=()):
                  row["action_id"], row["action_type"], e)
         return
     except ConfigError as e:
-        # A verdict already reached stays, so a broken config can't hide a missing or mismatch:
-        # check_error rows go back to pending when the worker restarts.
-        status = row["status"] if row["status"] in ("verified", "missing", "mismatch") else "check_error"
+        # A verified stays verified: check_error rows go back to pending when the worker restarts.
+        status = "verified" if row["status"] == "verified" else "check_error"
         error = str(e)
         log.warning("action %s/%s → %s: %s (fix the worker's config and restart it)",
                     row["action_id"], row["action_type"], status, e)
@@ -244,9 +243,10 @@ def _deliver(conn, now, url, to):
     """
     # Where final verdicts are sent: the flag marking a row sent, the statuses that are
     # final as soon as they are set, and the module whose send(url, row) posts it.
-    # The webhook gets only failures; the cloud gets every verdict, verified included.
+    # The webhook gets only failures, and check_error so someone fixes the worker's config;
+    # the cloud gets every verdict, verified included.
     destinations = {
-        "webhook": ("notified", ("ambiguous", "expired"), webhook),
+        "webhook": ("notified", ("ambiguous", "expired", "check_error"), webhook),
         "cloud": ("cloud_sent", ("verified", "verified_late", "ambiguous", "expired"), cloud),
     }
 
@@ -376,10 +376,12 @@ def _find_earlier_duplicate(conn, row):
 
 
 def retry_check_errors():
-    """Move check_error rows back to pending. Called when the worker starts: its config may be fixed now."""
+    """Move check_error rows back to pending. Called when the worker starts: its config may be fixed now.
+    notified is cleared so the verdict the new check reaches is sent too, not only the check_error.
+    """
     with psycopg.connect(verilays._dsn) as conn:
         count = conn.execute(
-            "UPDATE verilays_actions SET status = 'pending', error = NULL, updated_at = now()"
+            "UPDATE verilays_actions SET status = 'pending', error = NULL, notified = false, updated_at = now()"
             " WHERE status = 'check_error'"
         ).rowcount
     if count:

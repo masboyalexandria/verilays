@@ -7,8 +7,9 @@ import pytest
 
 import verilays
 from verilays.checks import CheckResult
-from verilays.worker import run_once
-from tests.test_worker import SECOND, book_tool, in_trace, late_deadline, only_row
+from verilays.worker import retry_check_errors, run_once
+from tests.conftest import DSN
+from tests.test_worker import SECOND, book_tool, in_trace, late_deadline, only_row, postgres_tool
 
 
 class WebhookServer(http.server.ThreadingHTTPServer):
@@ -212,3 +213,30 @@ def test_every_failure_status_is_sent(bookings, webhook):
     run_once(now=datetime.datetime.now(datetime.timezone.utc) + SECOND)
 
     assert sorted(webhook.statuses()) == ["ambiguous", "expired", "mismatch", "missing"]
+
+
+def test_config_error_is_sent_right_away_naming_the_setting(bookings, webhook, monkeypatch):
+    monkeypatch.delenv("VERILAYS_POSTGRES_BOOKINGS", raising=False)
+    postgres_tool()(room=4, start_time="10:00")
+
+    run_once()
+
+    [body] = webhook.received
+    assert body["status"] == "check_error"
+    assert "VERILAYS_POSTGRES_BOOKINGS" in body["text"]
+
+
+def test_missing_that_hits_a_config_error_is_sent_again_after_the_restart(bookings, webhook, monkeypatch):
+    monkeypatch.setenv("VERILAYS_POSTGRES_BOOKINGS", DSN)
+    postgres_tool()(room=4, start_time="10:00")
+    bookings.execute("DELETE FROM bookings")
+    run_once(now=only_row(bookings)["deadline_at"])
+    monkeypatch.delenv("VERILAYS_POSTGRES_BOOKINGS")
+    run_once(now=only_row(bookings)["deadline_at"] + SECOND)
+    assert webhook.statuses() == ["check_error"]
+
+    monkeypatch.setenv("VERILAYS_POSTGRES_BOOKINGS", DSN)  # config fixed, worker restarted
+    retry_check_errors()
+    run_once(now=late_deadline(only_row(bookings)))
+
+    assert webhook.statuses() == ["check_error", "missing"]
