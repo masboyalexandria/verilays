@@ -933,6 +933,12 @@ def test_same_booking_outside_the_window_is_not_a_duplicate(bookings, monkeypatc
     assert b["duplicate_of"] is None
 
 
+def test_a_retry_that_rewords_a_value_is_a_duplicate(bookings, monkeypatch):
+    a, b = book_twice(bookings, monkeypatch, gap=datetime.timedelta(seconds=30), second=("4", "10:00:00"))
+
+    assert b["duplicate_of"] == a["action_id"]
+
+
 def test_different_room_is_not_a_duplicate(bookings, monkeypatch):
     a, b = book_twice(bookings, monkeypatch, gap=datetime.timedelta(seconds=30), second=(5, "10:00"))
 
