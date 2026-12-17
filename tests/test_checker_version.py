@@ -12,7 +12,6 @@ from importlib.metadata import version
 import verilays
 from tests.conftest import DSN
 from tests.test_worker import book_tool, only_row
-from verilays import store
 from verilays.checks import CHECKER_VERSION, CheckResult
 from verilays.mcp import list_actions
 from verilays.platforms import describe
@@ -86,9 +85,15 @@ def test_the_stored_version_is_the_one_the_check_reported(db):
 
 
 def test_a_row_with_no_verdict_yet_has_no_version(db):
-    store.insert_action(DSN, "gone_tool", "crm", {}, None)
+    def flaky(params, result, row):
+        raise RuntimeError("crm timed out")
 
-    run_once()  # unregistered type: skipped, no verdict
+    @verilays.action(tool_name="flaky", system="crm", verify=flaky)
+    def create_ticket():
+        return None
+
+    create_ticket()
+    run_once()  # the check raised inside its deadline: no verdict yet
 
     row = only_row(db)
     assert row["status"] == "pending"

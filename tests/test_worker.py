@@ -156,14 +156,15 @@ def test_check_that_raises_stays_pending_and_the_next_action_still_runs(db):
     assert rows["fine"]["status"] == "verified"
 
 
-def test_unregistered_type_is_skipped(db):
-    store.insert_action(DSN, "gone_tool", "crm", {}, None)
+def test_a_verify_tool_the_worker_cannot_import_is_a_check_error(db):
+    # The worker was started without --app, so create_ticket's verify was never imported.
+    store.insert_action(DSN, "create_ticket", "crm", {}, None)
 
     run_once()
 
     row = only_row(db)
-    assert row["status"] == "pending"
-    assert row["attempts"] == 0
+    assert row["status"] == "check_error"
+    assert row["error"] == "create_ticket isn't registered: start the worker with --app <module>"
 
 
 def test_check_returning_a_non_checkresult_stays_pending_and_the_next_action_still_runs(db):

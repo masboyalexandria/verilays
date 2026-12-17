@@ -56,7 +56,7 @@ verilays worker --app myapp.tools --once
 verilays worker --app myapp.tools --loop 5s
 verilays report
 ```
-`--app` imports the developer's module; the `@action` decorators register themselves by `type`. The worker checks every registered type. A row whose type isn't registered is logged, skipped, and ends `expired`.
+`--app` imports the developer's module; the `@action` decorators register themselves by `type`. The worker checks every registered type. A `verify=` row whose type isn't registered ends `check_error`, telling you to start the worker with `--app`; restarting the worker checks it again.
 
 ## Statuses
 
@@ -67,7 +67,7 @@ verilays report
 | `mismatch` | record found, values differ (diff in evidence) |
 | `ambiguous` | was verified, later changed or disappeared (`changed_after_verify`) |
 | `failed` | the tool raised, **or** we looked through the deadline and the record never appeared |
-| `expired` | deadline passed and we never got a working check (check kept erroring / timing out / type not registered) |
+| `expired` | deadline passed and we never got a working check (check kept erroring / timing out) |
 
 Rules:
 - A timeout or check error is "unknown", never `failed`.
