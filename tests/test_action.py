@@ -115,6 +115,19 @@ def test_async_tool_that_raises_reraises_the_same_error_and_records_a_failed_row
     assert row["error"] == "ValueError('room 5 taken')"
 
 
+def test_async_tool_cancelled_by_a_timeout_records_a_failed_row(db):
+    @verilays.action(tool_name="create_booking", system="test", verify=never_checked)
+    async def create_booking(room):
+        await asyncio.sleep(5)  # waiting on the API, after the booking was written
+
+    with pytest.raises(TimeoutError):
+        asyncio.run(asyncio.wait_for(create_booking(4), timeout=0.2))
+
+    row = db.execute("SELECT * FROM verilays_actions").fetchone()
+    assert row["status"] == "failed"
+    assert row["error"] == "CancelledError()"
+
+
 def test_store_down_tool_still_returns_and_a_warning_is_logged(monkeypatch, caplog):
     monkeypatch.setattr(verilays, "_dsn", "postgresql://x@localhost:1/x")  # closed port
 
