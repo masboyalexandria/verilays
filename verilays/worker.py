@@ -164,9 +164,9 @@ def _check_row(conn, row, now, connections, platforms=()):
     evidence = row["evidence"]
     duplicate_of = row["duplicate_of"]
     checker_version = row["checker_version"]
-    if row["attempts"] == 0:
-        duplicate_of = _find_earlier_duplicate(conn, row)
     try:
+        if row["attempts"] == 0:
+            duplicate_of = _find_earlier_duplicate(conn, row)
         verify = _verify_from_check(row, connections) if row["check"] else entry["verify"]
         res = verify(row["params"], row["result"], row)
         if not isinstance(res, CheckResult):
@@ -361,7 +361,7 @@ def _find_earlier_duplicate(conn, row):
         return None
     # shortcut: every field in fields_to_compare counts, so a different `notes` hides a duplicate;
     # add a separate list of identity fields if that bites.
-    same_values = {argument: row["params"][argument] for argument in check.fields_to_compare.values()}
+    same_values = {argument: row["params"].get(argument) for argument in check.fields_to_compare.values()}
     window = verilays.parse_duration(check.duplicate_window)
     earlier = conn.execute(
         "SELECT action_id FROM verilays_actions"

@@ -393,6 +393,26 @@ def test_langgraph_node_is_checked_against_the_fields_of_its_state(bookings, mon
     assert second["evidence"] == {"key": {"id": 2}, "diff": {"room": {"expected": 6, "got": "5"}}}
 
 
+def test_langgraph_state_missing_a_compared_field_does_not_stop_the_later_checks(bookings, monkeypatch):
+    monkeypatch.setenv("VERILAYS_POSTGRES_BOOKINGS", DSN)
+
+    @verilays.langgraph.postgres(db="bookings", table="bookings", lookup_field={"id": "booking_id"},
+                                 fields_to_compare=["room", "start_time"])
+    def book(state):
+        with bookings_conn() as conn:
+            row = conn.execute("INSERT INTO bookings (room) VALUES (%s) RETURNING id",
+                               (state["room"],)).fetchone()
+        return {"booking_id": row[0]}
+
+    book({"room": 4})  # start_time is optional in this graph's state
+    postgres_tool()(5, "11:00")
+    run_once()
+
+    first, second = bookings.execute("SELECT * FROM verilays_actions ORDER BY created_at").fetchall()
+    assert first["attempts"] == 1
+    assert second["status"] == "verified"
+
+
 def test_missing_db_env_var_is_a_check_error_and_is_not_retried(bookings, monkeypatch):
     monkeypatch.delenv("VERILAYS_POSTGRES_BOOKINGS", raising=False)
     postgres_tool()(room=4, start_time="10:00")
