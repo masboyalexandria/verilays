@@ -441,3 +441,38 @@ def test_a_database_that_never_answers_times_out_once_per_pass(db, monkeypatch):
     assert time.monotonic() - started < 5  # without connect_timeout the OS waits ~75s
     attempts = sorted(r["attempts"] for r in db.execute("SELECT attempts FROM verilays_actions"))
     assert attempts == [0, 1]  # the first row timed out, the second wasn't tried
+
+
+@pytest.fixture
+def guests(mysql_bookings):
+    """A guests table with a text column in MySQL 8's default collation, which ignores case and accents."""
+    with mysql_bookings.cursor() as cursor:
+        cursor.execute("DROP TABLE IF EXISTS guests")
+        cursor.execute("CREATE TABLE guests (id INT AUTO_INCREMENT PRIMARY KEY, room INT, name VARCHAR(50))"
+                       " COLLATE utf8mb4_0900_ai_ci")
+        cursor.execute("INSERT INTO guests (room, name) VALUES (12, 'jose')")
+        guest_id = cursor.lastrowid
+    yield guest_id
+    with mysql_bookings.cursor() as cursor:
+        cursor.execute("DROP TABLE guests")
+
+
+@pytest.mark.parametrize("params, field", [
+    ({"room": "12 B", "name": "jose"}, "room"),   # MySQL would read "12 B" as 12
+    ({"room": 12, "name": "José"}, "name"),       # the collation would ignore the accent
+    ({"room": 12, "name": "JOSE"}, "name"),       # ...and the case
+])
+def test_a_value_mysql_would_loosely_equal_is_a_mismatch(guests, params, field):
+    check = mysql.mysql_row_matches(mysql_conn, "guests", "id", ["room", "name"])
+
+    result = check(params, {"id": guests}, None)
+
+    assert result.status == "mismatch"
+    assert list(result.evidence["diff"]) == [field]
+
+
+def test_the_same_value_written_another_way_still_matches(mysql_bookings):
+    booking_id = insert_booking(mysql_bookings, 4, "10:00")
+    check = mysql.mysql_row_matches(mysql_conn, "bookings", "id", ["room", "start_time"])
+
+    assert check({"room": "4", "start_time": "10:00"}, {"id": booking_id}, None).status == "verified"
