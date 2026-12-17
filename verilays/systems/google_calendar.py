@@ -112,11 +112,24 @@ def _compare(event, fields_to_compare, params):
     return diff
 
 
+def _check_calendar_is_shared(service, calendar_id):
+    """Google answers 404 for an event on a calendar the worker can't see; that's the setting, not the agent."""
+    try:
+        service.calendars().get(calendarId=calendar_id).execute()
+    except HttpError as e:
+        if e.resp.status == 404:
+            raise ConfigError(f"calendar {calendar_id} isn't shared with the worker's service account; "
+                              f"share it with that account (read-only is enough)") from None
+        raise
+
+
 def _get_event(service, calendar_id, event_id):
     """The event with this id, or None when it doesn't exist or was deleted."""
     try:
         event = service.events().get(calendarId=calendar_id, eventId=event_id).execute()
     except HttpError as e:
+        if e.resp.status == 404:
+            _check_calendar_is_shared(service, calendar_id)
         if e.resp.status in (404, 410):
             return None
         raise

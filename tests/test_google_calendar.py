@@ -29,17 +29,21 @@ class FakeCalendar:
     so the tests check Verilays's own matching, not Google's search.
     """
 
-    def __init__(self, events):
+    def __init__(self, events, shared=True):
         self.events_by_id = {event["id"]: event for event in events}
+        self.shared = shared
         self.response = None
         self.queried_calendars = []
 
     def events(self):
         return self
 
+    def calendars(self):
+        return FakeCalendarsResource(self.shared)
+
     def get(self, calendarId, eventId):
         self.queried_calendars.append(calendarId)
-        if eventId not in self.events_by_id:
+        if not self.shared or eventId not in self.events_by_id:
             self.response = HttpError(httplib2.Response({"status": 404}), b"Not Found")
         else:
             self.response = self.events_by_id[eventId]
@@ -54,6 +58,21 @@ class FakeCalendar:
         if isinstance(self.response, Exception):
             raise self.response
         return self.response
+
+
+class FakeCalendarsResource:
+    """calendars().get(): the calendar itself, which Google hides (404) when it isn't shared with the worker."""
+
+    def __init__(self, shared):
+        self.shared = shared
+
+    def get(self, calendarId):
+        return self
+
+    def execute(self):
+        if not self.shared:
+            raise HttpError(httplib2.Response({"status": 404}), b"Not Found")
+        return {"id": CALENDAR_ID}
 
 
 def check(calendar, lookup_field=None, fields_to_compare=("start", "attendee_email")):
@@ -104,6 +123,13 @@ def test_another_attendee_is_a_mismatch():
 def test_no_event_with_that_id_is_not_found():
     params = {"start": SEVEN_UTC, "attendee_email": "dana@example.com"}
     assert by_id(EVENT)(params, {"event_id": "nope"}, None).status == "not_found"
+
+
+def test_a_calendar_not_shared_with_the_worker_is_a_config_error():
+    params = {"start": SEVEN_UTC, "attendee_email": "dana@example.com"}
+    unshared = check(FakeCalendar([EVENT], shared=False), lookup_field="event_id")
+    with pytest.raises(ConfigError, match="isn't shared"):
+        unshared(params, {"event_id": "evt1"}, None)
 
 
 def test_a_deleted_event_is_not_found():
