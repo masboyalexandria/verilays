@@ -560,7 +560,8 @@ def _stripe(tool_name: str | None = None, *, instance: str | None = None, env_va
 def _calcom(tool_name: str | None = None, *, instance: str | None = None, env_var: str | None = None,
             lookup_field: str | dict,
             fields_to_compare: list[str] | dict, expected_status: str = "accepted",
-            deadline: str = "1m", from_state: bool = False, check_now: bool = False) -> Callable:
+            deadline: str = "1m", duplicate_window: str = "5m", from_state: bool = False,
+            check_now: bool = False) -> Callable:
     """The worker reads a Cal.com API key from VERILAYS_CALCOM and checks the booking.
 
     instance: only when the agent books on more than one Cal.com account; instance="sales" reads
@@ -574,13 +575,16 @@ def _calcom(tool_name: str | None = None, *, instance: str | None = None, env_va
     expected_status: the status a finished booking has, "accepted" unless the event type needs
     approval ("pending"). The status is always checked. A tool that takes the status as an argument
     can compare "status" in fields_to_compare instead.
+    duplicate_window: an earlier call with the same fields_to_compare values within this time
+    marks the later one as its duplicate, as when a retry books the same slot twice.
     check_now: also check the booking right after the tool returns, for the run's note to the LLM.
     """
     # Fail open: a mistake here must not break the tool, only leave it unchecked.
     try:
         parse_duration(deadline)
+        parse_duration(duplicate_window)
         check = CalcomCheck(instance=instance, env_var=env_var, lookup_field=lookup_field, fields_to_compare=fields_to_compare,
-                            expected_status=expected_status)
+                            expected_status=expected_status, duplicate_window=duplicate_window)
     except (TypeError, ValueError) as e:
         error = e  # `e` is cleared when the except block ends
         return lambda fn: _leave_unchecked(fn, tool_name, error)

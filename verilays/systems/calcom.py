@@ -99,6 +99,13 @@ def booking_matches(fetch, lookup_field, fields_to_compare, expected_status="acc
     return check
 
 
+def _error_message(error):
+    try:
+        return json.load(error)["error"]["message"]
+    except Exception:
+        return ""
+
+
 class CalcomClient:
     def __init__(self, api_key, env):
         self._key = api_key
@@ -113,7 +120,8 @@ class CalcomClient:
             with urllib.request.urlopen(request, timeout=CHECK_TIMEOUT_SECONDS) as response:
                 return json.load(response)["data"]
         except urllib.error.HTTPError as e:
-            if e.code == 404:
+            # Cal.com also answers an unknown route with 404 ("Cannot GET /v2/..."); only a missing booking is None.
+            if e.code == 404 and "was not found" in _error_message(e):
                 return None
             if e.code in (401, 403):
                 raise ConfigError(f"Cal.com rejected the key in {self.env}; set it to a Cal.com API key that can read bookings") from None

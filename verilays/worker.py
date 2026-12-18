@@ -13,6 +13,7 @@ from verilays.checks import CHECKER_VERSION, CheckResult, ConfigError, DatabaseD
 from verilays.lookback.normalize import same
 from verilays.platforms import PLATFORMS
 from verilays.systems import SYSTEMS
+from verilays.systems.calcom import CalcomCheck
 from verilays.systems.google_calendar import GoogleCalendarCheck
 from verilays.systems.mews import MewsCheck
 from verilays.systems.mongodb import MongoCheck
@@ -25,7 +26,7 @@ log = logging.getLogger("verilays")
 
 # Checks whose saved check carries fields_to_compare + duplicate_window, so duplicates are looked for.
 _ROW_CHECKS = {"postgres": PostgresCheck, "mysql": MySQLCheck, "mongodb": MongoCheck, "mews": MewsCheck,
-               "stripe": StripeCheck, "google_calendar": GoogleCalendarCheck}
+               "stripe": StripeCheck, "google_calendar": GoogleCalendarCheck, "calcom": CalcomCheck}
 
 
 def _verify_from_check(row, connections):
@@ -354,7 +355,8 @@ def _next_status(old_status, checked_status, past_deadline):
 def _find_earlier_duplicate(conn, row):
     """The id of an earlier, not failed, call of the same tool with the same fields_to_compare values
     within its duplicate_window, or None. Only the checks in _ROW_CHECKS (action.postgres, action.mysql,
-    action.mongodb, action.mews, action.stripe, action.google_calendar) have a duplicate_window.
+    action.mongodb, action.mews, action.stripe, action.google_calendar,
+    action.calcom) have a duplicate_window.
     """
     if row["system"] not in _ROW_CHECKS or not row["check"]:
         return None
