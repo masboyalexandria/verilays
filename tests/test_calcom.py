@@ -1,11 +1,15 @@
 import datetime
+import io
+import json
 import urllib.error
 
 import pytest
 
+import verilays
 from verilays.checks import ConfigError, DatabaseDown
 from verilays.systems import calcom
 from verilays.systems.calcom import Calcom, CalcomCheck, CalcomClient, booking_matches
+from verilays.worker import run_once
 
 BOOKING = {
     "uid": "u1",
@@ -140,15 +144,25 @@ def test_from_saved_ignores_unknown_keys():
 
 # --- CalcomClient HTTP mapping ---
 
-def http_error(code):
-    return urllib.error.HTTPError("https://api.cal.com", code, "x", {}, None)
+# The 404 bodies Cal.com sends for a missing booking and for an unknown route.
+BOOKING_NOT_FOUND = "Booking with uid=u1 was not found in the database"
+UNKNOWN_ROUTE = "Cannot GET /v2/bookingz/u1"
 
 
-@pytest.mark.parametrize("code, expected", [(404, None), (401, ConfigError), (403, ConfigError),
-                                            (429, DatabaseDown), (500, urllib.error.HTTPError)])
-def test_http_errors(monkeypatch, code, expected):
+def http_error(code, message=None):
+    body = json.dumps({"status": "error", "error": {"code": "NotFoundException", "message": message}}).encode()
+    return urllib.error.HTTPError("https://api.cal.com", code, "x", {}, io.BytesIO(body) if message else None)
+
+
+@pytest.mark.parametrize("code, message, expected", [
+    (404, BOOKING_NOT_FOUND, None),
+    (404, UNKNOWN_ROUTE, urllib.error.HTTPError),
+    (404, None, urllib.error.HTTPError),
+    (401, None, ConfigError), (403, None, ConfigError),
+    (429, None, DatabaseDown), (500, None, urllib.error.HTTPError)])
+def test_http_errors(monkeypatch, code, message, expected):
     def boom(*a, **k):
-        raise http_error(code)
+        raise http_error(code, message)
     monkeypatch.setattr(calcom.urllib.request, "urlopen", boom)
     client = CalcomClient("secret-key", "VERILAYS_CALCOM")
     if expected is None:
@@ -164,7 +178,7 @@ def test_uid_is_url_quoted(monkeypatch):
 
     def fake(request, timeout):
         seen["url"] = request.full_url
-        raise http_error(404)
+        raise http_error(404, BOOKING_NOT_FOUND)
     monkeypatch.setattr(calcom.urllib.request, "urlopen", fake)
     CalcomClient("k", "E").booking("../x?y=1")
     assert seen["url"].endswith("/bookings/..%2Fx%3Fy%3D1")
@@ -213,3 +227,24 @@ def test_network_failure_marks_client_down_for_the_pass(monkeypatch):
     assert connections["k"] is None
     with pytest.raises(DatabaseDown):
         verify_from_saved(SAVED, connections)
+
+
+# --- duplicates, through the worker ---
+
+def test_the_same_booking_twice_is_listed_as_a_duplicate(db, monkeypatch):
+    # The tool timed out, the agent retried, and Cal.com now holds two bookings for the same slot.
+    monkeypatch.setenv("VERILAYS_CALCOM", "k")
+    monkeypatch.setattr(CalcomClient, "booking", lambda self, uid: {**BOOKING, "uid": uid})
+
+    @verilays.action.calcom(lookup_field="uid", fields_to_compare=FIELDS)
+    def book(start, email, uid):
+        return {"uid": uid}
+
+    book(**PARAMS, uid="u1")
+    book(**PARAMS, uid="u2")
+    run_once()
+
+    first, again = db.execute("SELECT action_id, status, duplicate_of FROM verilays_actions ORDER BY created_at").fetchall()
+    assert (first["status"], again["status"]) == ("verified", "verified")
+    assert first["duplicate_of"] is None
+    assert again["duplicate_of"] == first["action_id"]

@@ -181,7 +181,7 @@ def book_meeting(starts_at, email):
     return {"booking_uid": booking["uid"]}
 ```
 
-Give the worker `VERILAYS_CALCOM`: a Cal.com API key that can read bookings. Booking on more than one account? `instance="sales"` reads `VERILAYS_CALCOM_SALES`. If the key is already in another variable, pass its name with `env_var=`; only the name is saved, never the key. You can compare `start`, `end`, `attendee_email` and `status`. Times need a timezone. The status is always checked (`accepted`, or set `expected_status="pending"` for event types that need approval), so a canceled booking never reads as verified.
+Give the worker `VERILAYS_CALCOM`: a Cal.com API key that can read bookings. Booking on more than one account? `instance="sales"` reads `VERILAYS_CALCOM_SALES`. If the key is already in another variable, pass its name with `env_var=`; only the name is saved, never the key. You can compare `start`, `end`, `attendee_email` and `status`. Times need a timezone. The status is always checked (`accepted`, or set `expected_status="pending"` for event types that need approval), so a canceled booking never reads as verified. The same booking twice inside `duplicate_window` (default `5m`), as when a retry books the same slot again, is listed as a duplicate.
 
 **A function that runs inside a transaction decorator** (DBOS `@transaction`, Django `@atomic`): put the Verilays decorator above it, so the write is committed before `check_now` looks for it.
 
