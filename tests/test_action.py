@@ -368,3 +368,42 @@ def test_langgraph_node_with_an_unknown_state_still_runs_and_is_not_recorded(db)
 
     assert refund_node("not a state") == {"id": 1}
     assert db.execute("SELECT count(*) AS n FROM verilays_actions").fetchone()["n"] == 0
+
+
+def test_reregistering_a_tool_name_with_a_different_verify_warns(monkeypatch, caplog):
+    monkeypatch.setattr(verilays, "registry", {})
+
+    def first_check(params, result, ctx):
+        return None
+
+    def second_check(params, result, ctx):
+        return None
+
+    @verilays.action("send_email", system="crm", verify=first_check)
+    def send_email_v1(to):
+        return {"id": 1}
+
+    with caplog.at_level("WARNING", logger="verilays"):
+        @verilays.action("send_email", system="crm", verify=second_check)
+        def send_email_v2(to):
+            return {"id": 2}
+
+    assert "send_email" in caplog.text
+    assert "already registered" in caplog.text
+    # The later registration still wins, as before; the warning is the new part.
+    assert verilays.registry["send_email"]["verify"] is second_check
+
+
+def test_reregistering_the_same_verify_function_does_not_warn(monkeypatch, caplog):
+    monkeypatch.setattr(verilays, "registry", {})
+
+    @verilays.action("send_email", system="crm", verify=never_checked)
+    def send_email_v1(to):
+        return {"id": 1}
+
+    with caplog.at_level("WARNING", logger="verilays"):
+        @verilays.action("send_email", system="crm", verify=never_checked)
+        def send_email_v2(to):
+            return {"id": 2}
+
+    assert "already registered" not in caplog.text

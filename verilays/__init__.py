@@ -296,6 +296,11 @@ def _action(tool_name: str | None = None, *, system: str, verify: Callable | Non
         name = tool_name or fn.__name__
         sig = inspect.signature(fn)
         if verify is not None:
+            existing = registry.get(name)
+            if existing is not None and existing["verify"] is not verify:
+                log.warning("tool %r is already registered with a different verify function; "
+                            "the new registration replaces it, so checks for %r now use the new function",
+                            name, name)
             registry[name] = {"system": system, "verify": verify}
 
         if inspect.iscoroutinefunction(fn):
