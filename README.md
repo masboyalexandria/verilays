@@ -170,6 +170,19 @@ Give the worker `VERILAYS_MEWS_CLIENT_TOKEN` (your integration's client token) a
 
 `arrival` and `departure` compare as dates at the hotel, in its time zone: `"2027-02-12"` matches a stay that starts that day, whatever its check-in time in UTC, and a stay that slipped a night is a mismatch, `arrival: expected 2027-02-12, got 2027-02-11`. The other fields are `room_category_id`, `rate_id`, `guest_id`, `guests` (the total of the reservation's person counts) and `state`. The state is always checked — `Confirmed`, unless your tool holds a room (`expected_state="Optional"`) — so a canceled reservation never reads as verified: it's a mismatch naming its state and Mews's cancellation reason. Canceled after it was verified, before the deadline, it's `ambiguous`; after the deadline a verified reservation isn't read again. The same booking twice inside `duplicate_window` (default `5m`), as when a retry books the same nights again, is listed as a duplicate.
 
+For a [Cal.com](https://cal.com) booking, use `action.calcom`:
+
+```python
+@verilays.action.calcom(lookup_field="booking_uid",
+                        fields_to_compare={"start": "starts_at", "attendee_email": "email"},
+                        deadline="2m")
+def book_meeting(starts_at, email):
+    ...
+    return {"booking_uid": booking["uid"]}
+```
+
+Give the worker `VERILAYS_CALCOM`: a Cal.com API key that can read bookings. Booking on more than one account? `instance="sales"` reads `VERILAYS_CALCOM_SALES`. If the key is already in another variable, pass its name with `env_var=`; only the name is saved, never the key. You can compare `start`, `end`, `attendee_email` and `status`. Times need a timezone. The status is always checked (`accepted`, or set `expected_status="pending"` for event types that need approval), so a canceled booking never reads as verified.
+
 **A function that runs inside a transaction decorator** (DBOS `@transaction`, Django `@atomic`): put the Verilays decorator above it, so the write is committed before `check_now` looks for it.
 
 **A tool that writes more than once**, like an order row and an inventory update: put the decorator on each function that writes, not on the tool. Each write gets its own check, so a stale inventory row shows up even when the order is fine.
@@ -366,7 +379,7 @@ Every verdict also records the version of Verilays that produced it (`checker_ve
 
 ## What it doesn't do (yet)
 
-- **Postgres, MySQL, MongoDB, Google Calendar and Stripe checks are built in.** For anything else, write the check yourself (below).
+- **Postgres, MySQL, MongoDB, Google Calendar, Stripe, Mews and Cal.com checks are built in.** For anything else, write the check yourself (below).
 - **It only sees actions that go through a wrapped tool.** If the agent never calls the tool, there's nothing to check.
 - **It checks that the record matches what the agent passed, not whether it was the right action.**
 - **A row that already existed with the same values reads as `verified`.**

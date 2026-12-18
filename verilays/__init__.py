@@ -16,6 +16,7 @@ from collections.abc import Callable
 from verilays import store
 from verilays.checks import CHECKER_VERSION, CheckResult, ConfigError, by_column, check_with_finder
 from verilays.systems import SYSTEMS
+from verilays.systems.calcom import CalcomCheck
 from verilays.systems.google_calendar import GoogleCalendarCheck
 from verilays.systems.mews import MewsCheck
 from verilays.systems.mongodb import MongoCheck
@@ -556,6 +557,40 @@ def _stripe(tool_name: str | None = None, *, instance: str | None = None, env_va
     return _require_arguments(record, tool_name, check.fields_to_compare.values(), from_state)
 
 
+def _calcom(tool_name: str | None = None, *, instance: str | None = None, env_var: str | None = None,
+            lookup_field: str | dict,
+            fields_to_compare: list[str] | dict, expected_status: str = "accepted",
+            deadline: str = "1m", from_state: bool = False, check_now: bool = False) -> Callable:
+    """The worker reads a Cal.com API key from VERILAYS_CALCOM and checks the booking.
+
+    instance: only when the agent books on more than one Cal.com account; instance="sales" reads
+    VERILAYS_CALCOM_SALES instead. Use a key that can read bookings.
+    env_var: the NAME of the variable that holds the key, not its value.
+    lookup_field: "booking_uid", the name the tool returns (or takes) the booking's uid under.
+    fields_to_compare: ["start", "attendee_email"] when the arguments share the booking fields' names,
+    {"start": "starts_at", "attendee_email": "email"} (booking field: argument) when they don't.
+    The fields: start, end, attendee_email, status. Times must carry a timezone; they are compared
+    as instants.
+    expected_status: the status a finished booking has, "accepted" unless the event type needs
+    approval ("pending"). The status is always checked. A tool that takes the status as an argument
+    can compare "status" in fields_to_compare instead.
+    check_now: also check the booking right after the tool returns, for the run's note to the LLM.
+    """
+    # Fail open: a mistake here must not break the tool, only leave it unchecked.
+    try:
+        parse_duration(deadline)
+        check = CalcomCheck(instance=instance, env_var=env_var, lookup_field=lookup_field, fields_to_compare=fields_to_compare,
+                            expected_status=expected_status)
+    except (TypeError, ValueError) as e:
+        error = e  # `e` is cleared when the except block ends
+        return lambda fn: _leave_unchecked(fn, tool_name, error)
+
+    record = _action(tool_name, system="calcom", check=dataclasses.asdict(check), deadline=deadline,
+                     from_state=from_state, check_now=check_now)
+
+    return _require_arguments(record, tool_name, check.fields_to_compare.values(), from_state)
+
+
 def _mews(tool_name: str | None = None, *, instance: str | None = None, env_var: str | None = None,
           hotel: str | None = None, lookup_field: str | dict,
           fields_to_compare: list[str] | dict, expected_state: str = "Confirmed",
@@ -659,6 +694,7 @@ class _Action:
     mongodb = staticmethod(_mongodb)
     google_calendar = staticmethod(_google_calendar)
     stripe = staticmethod(_stripe)
+    calcom = staticmethod(_calcom)
     mews = staticmethod(_mews)
     custom = staticmethod(_custom)
 
@@ -678,6 +714,7 @@ class _LangGraph:
     mongodb = staticmethod(functools.partial(_mongodb, from_state=True))
     google_calendar = staticmethod(functools.partial(_google_calendar, from_state=True))
     stripe = staticmethod(functools.partial(_stripe, from_state=True))
+    calcom = staticmethod(functools.partial(_calcom, from_state=True))
     mews = staticmethod(functools.partial(_mews, from_state=True))
 
     def __getattr__(self, name):

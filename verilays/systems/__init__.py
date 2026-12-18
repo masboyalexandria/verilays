@@ -12,10 +12,10 @@ A system file has:
 
 Add YourSystem().verify_from_saved to SYSTEMS below.
 """
-from verilays.systems import google_calendar, mews, mongodb, mysql, postgres, stripe
+from verilays.systems import calcom, google_calendar, mews, mongodb, mysql, postgres, stripe
 
 # The row's `system` column → that system's verify_from_saved.
 SYSTEMS = {"postgres": postgres.Postgres().verify_from_saved, "mysql": mysql.MySQL().verify_from_saved,
            "mongodb": mongodb.MongoDB().verify_from_saved,
            "google_calendar": google_calendar.GoogleCalendar().verify_from_saved, "stripe": stripe.Stripe().verify_from_saved,
-           "mews": mews.Mews().verify_from_saved}
+           "mews": mews.Mews().verify_from_saved, "calcom": calcom.Calcom().verify_from_saved}
