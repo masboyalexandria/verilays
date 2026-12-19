@@ -180,7 +180,7 @@ def test_tool_name_defaults_to_the_function_name(db):
 
     rows = db.execute("SELECT action_type FROM verilays_actions ORDER BY created_at").fetchall()
     assert [row["action_type"] for row in rows] == ["create_booking", "book_room", "send_email"]
-    assert "send_email" in verilays.registry
+    assert ("send_email", ("to",)) in verilays.registry
 
 
 def test_tool_called_before_init_still_returns_and_warns_clearly(monkeypatch, caplog):
@@ -391,7 +391,7 @@ def test_reregistering_a_tool_name_with_a_different_verify_warns(monkeypatch, ca
     assert "send_email" in caplog.text
     assert "already registered" in caplog.text
     # The later registration still wins, as before; the warning is the new part.
-    assert verilays.registry["send_email"]["verify"] is second_check
+    assert verilays.registry[("send_email", ("to",))]["verify"] is second_check
 
 
 def test_reregistering_the_same_verify_function_does_not_warn(monkeypatch, caplog):
@@ -407,3 +407,54 @@ def test_reregistering_the_same_verify_function_does_not_warn(monkeypatch, caplo
             return {"id": 2}
 
     assert "already registered" not in caplog.text
+
+
+def test_same_tool_name_with_different_arguments_coexists(monkeypatch, caplog):
+    monkeypatch.setattr(verilays, "registry", {})
+
+    def first_check(params, result, ctx):
+        return None
+
+    def second_check(params, result, ctx):
+        return None
+
+    @verilays.action("send_email", system="crm", verify=first_check)
+    def send_email_v1(to):
+        return {"id": 1}
+
+    with caplog.at_level("WARNING", logger="verilays"):
+        @verilays.action("send_email", system="crm", verify=second_check)
+        def send_email_v2(to, subject):
+            return {"id": 2}
+
+    assert "already registered" not in caplog.text
+    assert len(verilays.registry) == 2
+    # The worker rebuilds the key from the stored row's param names.
+    assert verilays._registry_entry("send_email", {"to": "a@example.com"})["verify"] is first_check
+    assert verilays._registry_entry(
+        "send_email", {"to": "a@example.com", "subject": "hi"})["verify"] is second_check
+
+
+def test_registry_lookup_with_trimmed_params_and_ambiguity(monkeypatch):
+    monkeypatch.setattr(verilays, "registry", {})
+
+    def first_check(params, result, ctx):
+        return None
+
+    def second_check(params, result, ctx):
+        return None
+
+    @verilays.action("send_email", system="crm", verify=first_check)
+    def send_email_v1(to, private):
+        return {"id": 1}
+
+    # Params trimmed to the compared fields still resolve to the only fitting tool.
+    assert verilays._registry_entry("send_email", {"to": "a@example.com"})["verify"] is first_check
+
+    @verilays.action("send_email", system="crm", verify=second_check)
+    def send_email_v2(to, subject):
+        return {"id": 2}
+
+    # Now {"to": ...} fits both registrations, so the row can't say which one it was.
+    assert verilays._registry_entry("send_email", {"to": "a@example.com"}) is None
+    assert verilays._registry_entry("send_email", {"to": "a@example.com", "private": 1})["verify"] is first_check

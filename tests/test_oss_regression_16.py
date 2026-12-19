@@ -30,7 +30,7 @@ def test_custom_finder_projects_the_action_and_checks_the_record(monkeypatch):
     assert params == {"contact_id": 10, "address": "alice@example.com", "score": 4}
     assert result == {"contact_id": 11}
 
-    verify = verilays.registry["create_contact"]["verify"]
+    verify = verilays.registry[("create_contact", ("address", "contact_id", "private", "score"))]["verify"]
     assert verify(params, result, {}) == CheckResult.verified(email="alice@example.com", score=4)
     assert verify(params, {"contact_id": 12}, {}) == CheckResult.mismatch(
         diff={"score": {"expected": 4, "got": "4"}},
