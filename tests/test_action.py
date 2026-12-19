@@ -180,7 +180,7 @@ def test_tool_name_defaults_to_the_function_name(db):
 
     rows = db.execute("SELECT action_type FROM verilays_actions ORDER BY created_at").fetchall()
     assert [row["action_type"] for row in rows] == ["create_booking", "book_room", "send_email"]
-    assert ("send_email", ("to",)) in verilays.registry
+    assert ("to",) in verilays.registry["send_email"]
 
 
 def test_tool_called_before_init_still_returns_and_warns_clearly(monkeypatch, caplog):
@@ -391,7 +391,7 @@ def test_reregistering_a_tool_name_with_a_different_verify_warns(monkeypatch, ca
     assert "send_email" in caplog.text
     assert "already registered" in caplog.text
     # The later registration still wins, as before; the warning is the new part.
-    assert verilays.registry[("send_email", ("to",))]["verify"] is second_check
+    assert verilays.registry["send_email"][("to",)]["verify"] is second_check
 
 
 def test_reregistering_the_same_verify_function_does_not_warn(monkeypatch, caplog):
@@ -428,7 +428,7 @@ def test_same_tool_name_with_different_arguments_coexists(monkeypatch, caplog):
             return {"id": 2}
 
     assert "already registered" not in caplog.text
-    assert len(verilays.registry) == 2
+    assert len(verilays.registry["send_email"]) == 2
     # The worker rebuilds the key from the stored row's param names.
     assert verilays._registry_entry("send_email", {"to": "a@example.com"})["verify"] is first_check
     assert verilays._registry_entry(

@@ -30,42 +30,45 @@ __version__ = CHECKER_VERSION
 log = logging.getLogger(__name__)
 _dsn = None
 
-# verify= tools, keyed by (tool name, argument names): two tools may share a name when their
-# arguments differ. Argument names are None for a LangGraph node, whose checked fields come
-# from its state, not its signature, so they aren't known when the decorator runs.
+# verify= tools, keyed by tool name, then by argument names: two tools may share a name when
+# their arguments differ. Argument names are None for a LangGraph node, whose checked fields
+# come from its state, not its signature, so they aren't known when the decorator runs.
+# Both levels are dicts, so an exact lookup is registry[name].get(argument_names): O(1), and
+# the fallback below only ever looks at registrations sharing the one name.
 registry = {}
 
 
-def _registry_key(name, arguments):
-    return (name, tuple(sorted(arguments)) if arguments is not None else None)
+def _registry_arguments(arguments):
+    return tuple(sorted(arguments)) if arguments is not None else None
 
 
 def _registry_candidates(name):
-    return [(key, entry) for key, entry in registry.items()
-            if (key[0] if isinstance(key, tuple) else key) == name]
+    """(argument names, entry) for every registration under this one tool name."""
+    return list(registry.get(name, {}).items())
 
 
 def _registry_entry(name, params):
     """The verify entry for a stored row, or None when there is none or the row can't say which.
 
-    The row carries only the tool name and its saved params, so the key is rebuilt from the
-    param names. Saved params can be a subset of the arguments (a finder check keeps only the
-    fields it compares), and a LangGraph node's params are state fields, so an exact key that
-    misses still resolves when one candidate fits, or when only one tool has the name at all.
+    The row carries only the tool name and its saved params, so the argument names are rebuilt
+    from the param names and looked up directly. Saved params can be a subset of the arguments
+    (a finder check keeps only the fields it compares), and a LangGraph node's params are state
+    fields, so an exact lookup that misses still resolves when one registration under the name
+    fits, or when only one tool has the name at all.
     """
-    candidates = _registry_candidates(name)
-    if not candidates:
+    by_arguments = registry.get(name)
+    if not by_arguments:
         return None
     param_names = tuple(sorted(params or {}))
-    for key, entry in candidates:
-        if isinstance(key, tuple) and key[1] == param_names:
-            return entry
-    fits = [entry for key, entry in candidates
-            if isinstance(key, tuple) and key[1] is not None and set(param_names) <= set(key[1])]
+    entry = by_arguments.get(param_names)
+    if entry is not None:
+        return entry
+    fits = [entry for arguments, entry in by_arguments.items()
+            if arguments is not None and set(param_names) <= set(arguments)]
     if len(fits) == 1:
         return fits[0]
-    if len(candidates) == 1:
-        return candidates[0][1]
+    if len(by_arguments) == 1:
+        return next(iter(by_arguments.values()))
     return None
 
 _UNITS = {"s": "seconds", "m": "minutes", "h": "hours"}
@@ -332,13 +335,14 @@ def _action(tool_name: str | None = None, *, system: str, verify: Callable | Non
         name = tool_name or fn.__name__
         sig = inspect.signature(fn)
         if verify is not None:
-            key = _registry_key(name, None if from_state else tuple(sig.parameters))
-            existing = registry.get(key)
+            arguments = _registry_arguments(None if from_state else tuple(sig.parameters))
+            by_arguments = registry.setdefault(name, {})
+            existing = by_arguments.get(arguments)
             if existing is not None and existing["verify"] is not verify:
                 log.warning("tool %r with arguments %s is already registered with a different verify "
                             "function; the new registration replaces it, so checks for that tool now "
-                            "use the new function", name, key[1])
-            registry[key] = {"system": system, "verify": verify}
+                            "use the new function", name, arguments)
+            by_arguments[arguments] = {"system": system, "verify": verify}
 
         if inspect.iscoroutinefunction(fn):
             @functools.wraps(fn)
