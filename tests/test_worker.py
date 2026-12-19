@@ -217,7 +217,7 @@ def test_lookup_field_falls_back_to_params_when_the_result_lacks_it(bookings):
 
 def test_pg_row_matches_with_a_bad_lookup_field_fails_in_the_worker_not_when_the_tool_loads(bookings):
     tool = book_tool()
-    verilays.registry["create_booking"]["verify"] = pg_row_matches(
+    verilays.registry["create_booking"][("room", "start_time")]["verify"] = pg_row_matches(
         bookings_conn, "bookings", lookup_field={"id": "id", "room": "room"}, fields_to_compare=[])
     tool(room=4, start_time="10:00")
 

@@ -156,7 +156,7 @@ def run_once(now=None):
 
 
 def _check_row(conn, row, now, connections, platforms=()):
-    entry = verilays.registry.get(row["action_type"])
+    entry = verilays._registry_entry(row["action_type"], row["params"])
     attempt = row["attempts"] + 1
     past_deadline = now >= row["deadline_at"]
     # Each branch sets what it learned; columns it doesn't touch keep the row's old value.
@@ -168,6 +168,9 @@ def _check_row(conn, row, now, connections, platforms=()):
         if row["attempts"] == 0:
             duplicate_of = _find_earlier_duplicate(conn, row)
         if row["check"] is None and entry is None:
+            if len(verilays._registry_candidates(row["action_type"])) > 1:
+                raise ConfigError(f"{row['action_type']} is registered more than once with different "
+                                  "arguments, and this row's params don't say which one it was")
             raise ConfigError(f"{row['action_type']} isn't registered: start the worker with --app <module>")
         verify = _verify_from_check(row, connections) if row["check"] else entry["verify"]
         res = verify(row["params"], row["result"], row)
