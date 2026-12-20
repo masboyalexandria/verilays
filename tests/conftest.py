@@ -22,6 +22,7 @@ def db():
     with psycopg.connect(DSN, autocommit=True, row_factory=dict_row) as conn:
         conn.execute("DROP TABLE IF EXISTS verilays_actions")
         verilays.registry.clear()
+        verilays.tools.clear()
         verilays.init(DSN)
         yield conn
 

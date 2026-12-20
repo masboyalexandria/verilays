@@ -112,6 +112,13 @@ class Postgres(System):
                                    check.fields_to_compare, check.exists, check.expected)
         return check_row(params, result, row)
 
+    def columns(self, client, table):
+        """The table's column names, for check-config. Quoted like pg_row_matches's query, so the name
+        resolves the same way; a missing table raises."""
+        query = sql.SQL("SELECT * FROM {} LIMIT 0").format(sql.Identifier(table))
+        cursor = client.execute(query)
+        return [column.name for column in cursor.description]
+
     def is_down(self, error):
         # Timed out or lost the connection. A wrong table (ProgrammingError) only fails its own row.
         return isinstance(error, psycopg.OperationalError)
