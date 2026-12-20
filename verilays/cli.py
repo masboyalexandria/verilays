@@ -46,29 +46,31 @@ env_file_option = click.option(
     help="Settings file. A variable already set in the environment wins over it.")
 
 
-def _import_app(app):
+def _import_apps(apps):
     sys.path.insert(0, os.getcwd())
-    try:
-        importlib.import_module(app)
-    except ImportError as e:
-        raise click.ClickException(f"can't import --app {app}: {e}")
+    for app in apps:
+        try:
+            importlib.import_module(app)
+        except ImportError as e:
+            raise click.ClickException(f"can't import --app {app}: {e}")
 
 
 @main.command()
 @env_file_option
-@click.option("--app", help="Module with custom find= or verify= tools, e.g. myapp.tools. Not needed for"
-                            " action.postgres.")
+@click.option("--app", "apps", multiple=True,
+              help="Module with custom find= or verify= tools, e.g. myapp.tools. Repeat it for more modules."
+                   " Not needed for action.postgres.")
 @click.option("--once", is_flag=True, help="Check every pending action once, then exit.")
 @click.option("--every", type=float, help="Check every N seconds until stopped (Ctrl-C or SIGTERM).")
-def worker(app, once, every):
+def worker(apps, once, every):
     """Check pending actions. The action store's DSN comes from VERILAYS_DSN or the app's init."""
     if once and every is not None:
         raise click.UsageError("pass --once or --every N, not both")
     if not once and every is None:
         raise click.UsageError("pass --once or --every N")
     verilays._worker_running = True  # this command is the worker; an init(worker_every=...) in --app starts none
-    if app:
-        _import_app(app)
+    if apps:
+        _import_apps(apps)
     if verilays._dsn is None:
         if "VERILAYS_DSN" not in os.environ:
             raise click.ClickException("no DSN: set VERILAYS_DSN, or have --app call verilays.init(dsn)")
@@ -88,15 +90,16 @@ def worker(app, once, every):
 
 @main.command("check-config")
 @env_file_option
-@click.option("--app", required=True, help="Module with the decorated tools, e.g. myapp.tools.")
-def check_config(app):
+@click.option("--app", "apps", required=True, multiple=True,
+              help="Module with the decorated tools, e.g. myapp.tools. Repeat it for more modules.")
+def check_config(apps):
     """Confirm that every table and column the decorators name exists. Run it in CI after the migrations.
 
     It reads the same variables as the worker (VERILAYS_POSTGRES, ..._<INSTANCE>, env_var=), pointed at the CI
     database. Exits 1 when a tool can't be checked.
     """
     verilays._worker_running = True  # an init(worker_every=...) in --app must not start a worker here
-    _import_app(app)
+    _import_apps(apps)
     systems = {"postgres": Postgres()}
     connections = {}  # one per database URL, shared by every tool that points at it
     failed = False

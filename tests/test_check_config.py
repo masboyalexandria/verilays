@@ -92,3 +92,24 @@ def test_a_custom_verify_tool_is_skipped_and_passes(inventory, app_dir):
 
     assert result.exit_code == 0, result.output
     assert mark(result) == "-"
+
+
+def test_every_app_given_is_checked(inventory, app_dir):
+    (app_dir / "check_config_orders.py").write_text("""
+import verilays
+
+@verilays.action.postgres(table="inventory", lookup_field="id", fields_to_compare={"stock_qty": "new_stock"})
+def set_stock(id, new_stock): ...
+""")
+    (app_dir / "check_config_notes.py").write_text("""
+import verilays
+
+@verilays.action.postgres(table="inventory", lookup_field="id", fields_to_compare={"stock": "new_stock"})
+def restock(id, new_stock): ...
+""")
+
+    result = CliRunner().invoke(main, ["check-config", "--app", "check_config_orders", "--app", "check_config_notes"])
+
+    assert result.exit_code == 1
+    marks = {line.split()[1]: line.split()[0] for line in result.output.splitlines()}
+    assert marks == {"set_stock": "✓", "restock": "✗"}
