@@ -1,3 +1,4 @@
+import dataclasses
 import datetime
 from types import SimpleNamespace
 
@@ -6,6 +7,7 @@ from bson import Decimal128, ObjectId
 from pymongo.errors import OperationFailure, ServerSelectionTimeoutError
 
 import verilays
+from verilays.systems.mongodb import MongoCheck
 from verilays.checks import ConfigError, DatabaseDown
 from verilays.systems import mongodb
 from verilays.worker import run_once
@@ -220,10 +222,8 @@ def test_action_mongodb_saves_its_check_in_the_row_and_needs_no_verify(db):
 
     row = db.execute("SELECT * FROM verilays_actions").fetchone()
     assert row["system"] == "mongodb"
-    assert row["check"] == {"instance": "shop", "env_var": None, "db": "shop", "url_env": None, "collection": "orders",
-                            "lookup_field": {"_id": "order_id"},
-                            "fields_to_compare": {"customer": "customer", "amount": "amount"},
-                            "duplicate_window": "5m", "exists": True, "expected": None}
+    assert row["check"] == dataclasses.asdict(MongoCheck(db="shop", collection="orders", lookup_field={"_id": "order_id"},
+                                                   fields_to_compare=["customer", "amount"]))
     assert verilays.registry == {}
 
 

@@ -394,11 +394,59 @@ def _leave_unchecked(fn, tool_name, error):
     return fn
 
 
-def _postgres(tool_name: str | None = None, *, table: str, instance: str | None = None, env_var: str | None = None,
-              db: str | None = None, url_env: str | None = None,
-              lookup_field: str | dict, fields_to_compare: list[str] | dict | None = None,
-              deadline: str = "1m", duplicate_window: str = "5m", exists: bool = True,
-              expected: dict | None = None, from_state: bool = False, check_now: bool = False) -> Callable:
+@dataclasses.dataclass(kw_only=True)
+class Call:
+    """The settings every system decorator shares, whatever it checks. A new one is added here, and to _action."""
+    tool_name: str | None = None
+    deadline: str = "1m"
+    from_state: bool = False
+    check_now: bool = False
+
+    def __post_init__(self):
+        parse_duration(self.deadline)
+
+
+def _system_decorator(system, check_class):
+    """Turns a docstring-only function into the decorator for one system: settings go to Call or to check_class.
+
+    A bad setting leaves the tool unchecked, with a warning. The signature is set for help() and Jupyter;
+    editors that read the source show only **settings.
+    """
+    call_names = {f.name for f in dataclasses.fields(Call)} - {"tool_name"}
+
+    def build(doc_fn):
+        def decorator(tool_name=None, **settings):
+            # Fail open: a mistake here must not break the tool, only leave it unchecked.
+            try:
+                call = Call(tool_name=tool_name, **{k: v for k, v in settings.items() if k in call_names})
+                check = check_class(**{k: v for k, v in settings.items() if k not in call_names})
+                parse_duration(check.duplicate_window)
+            except (TypeError, ValueError) as e:
+                error = e  # `e` is cleared when the except block ends
+                return lambda fn: _leave_unchecked(fn, tool_name, error)
+            lookup_name = None
+            if check.lookup_field is not None:
+                [lookup_name] = check.lookup_field.values()
+            compared_arguments = tuple(check.fields_to_compare.values())
+            record = _action(**dataclasses.asdict(call), system=system, check=dataclasses.asdict(check),
+                             saved_fields=(lookup_name, compared_arguments))
+            return _require_arguments(record, tool_name, compared_arguments, call.from_state)
+
+        decorator.__name__, decorator.__doc__ = doc_fn.__name__, doc_fn.__doc__
+        by_name = {f.name: f for f in (*dataclasses.fields(check_class), *dataclasses.fields(Call))}
+        decorator.__signature__ = inspect.Signature([
+            inspect.Parameter("tool_name", inspect.Parameter.POSITIONAL_OR_KEYWORD, default=None, annotation=str | None),
+            *(inspect.Parameter(name, inspect.Parameter.KEYWORD_ONLY, annotation=f.type,
+                                default=inspect.Parameter.empty if f.default is dataclasses.MISSING
+                                and f.default_factory is dataclasses.MISSING else f.default)
+              for name, f in by_name.items() if name != "tool_name")])
+        return decorator
+
+    return build
+
+
+@_system_decorator("postgres", PostgresCheck)
+def _postgres(tool_name=None, **settings):
     """The worker reads the database's URL from VERILAYS_POSTGRES and checks the row with pg_row_matches.
 
     instance: only when the agent writes to more than one database; instance="crm" reads VERILAYS_POSTGRES_CRM instead.
@@ -416,30 +464,10 @@ def _postgres(tool_name: str | None = None, *, table: str, instance: str | None 
     a field in both fields_to_compare and expected is checked against expected.
     check_now: also check the write right after the tool returns, for the run's note to the LLM.
     """
-    if fields_to_compare is None:
-        fields_to_compare = []
-    # Fail open: a mistake here must not break the tool, only leave it unchecked.
-    try:
-        parse_duration(deadline)
-        parse_duration(duplicate_window)
-        check = PostgresCheck(instance=instance, env_var=env_var, db=db, url_env=url_env, table=table,
-                              lookup_field=lookup_field,
-                              fields_to_compare=fields_to_compare, duplicate_window=duplicate_window, exists=exists, expected=expected)
-    except (TypeError, ValueError) as e:
-        error = e  # `e` is cleared when the except block ends
-        return lambda fn: _leave_unchecked(fn, tool_name, error)
-
-    record = _action(tool_name, system="postgres", check=dataclasses.asdict(check), deadline=deadline,
-                     from_state=from_state, check_now=check_now)
-
-    return _require_arguments(record, tool_name, check.fields_to_compare.values(), from_state)
 
 
-def _mysql(tool_name: str | None = None, *, table: str, instance: str | None = None, env_var: str | None = None,
-           db: str | None = None, url_env: str | None = None,
-           lookup_field: str | dict, fields_to_compare: list[str] | dict | None = None,
-           deadline: str = "1m", duplicate_window: str = "5m", exists: bool = True,
-           expected: dict | None = None, from_state: bool = False, check_now: bool = False) -> Callable:
+@_system_decorator("mysql", MySQLCheck)
+def _mysql(tool_name=None, **settings):
     """The worker reads the database's URL from VERILAYS_MYSQL and checks the row with mysql_row_matches.
 
     instance: only when the agent writes to more than one database; instance="crm" reads VERILAYS_MYSQL_CRM instead.
@@ -457,30 +485,10 @@ def _mysql(tool_name: str | None = None, *, table: str, instance: str | None = N
     a field in both fields_to_compare and expected is checked against expected.
     check_now: also check the write right after the tool returns, for the run's note to the LLM.
     """
-    if fields_to_compare is None:
-        fields_to_compare = []
-    # Fail open: a mistake here must not break the tool, only leave it unchecked.
-    try:
-        parse_duration(deadline)
-        parse_duration(duplicate_window)
-        check = MySQLCheck(instance=instance, env_var=env_var, db=db, url_env=url_env, table=table,
-                           lookup_field=lookup_field,
-                           fields_to_compare=fields_to_compare, duplicate_window=duplicate_window, exists=exists, expected=expected)
-    except (TypeError, ValueError) as e:
-        error = e  # `e` is cleared when the except block ends
-        return lambda fn: _leave_unchecked(fn, tool_name, error)
-
-    record = _action(tool_name, system="mysql", check=dataclasses.asdict(check), deadline=deadline,
-                     from_state=from_state, check_now=check_now)
-
-    return _require_arguments(record, tool_name, check.fields_to_compare.values(), from_state)
 
 
-def _mongodb(tool_name: str | None = None, *, collection: str, instance: str | None = None, env_var: str | None = None,
-             db: str | None = None, url_env: str | None = None,
-             lookup_field: str | dict, fields_to_compare: list[str] | dict | None = None,
-             deadline: str = "1m", duplicate_window: str = "5m", exists: bool = True,
-             expected: dict | None = None, from_state: bool = False, check_now: bool = False) -> Callable:
+@_system_decorator("mongodb", MongoCheck)
+def _mongodb(tool_name=None, **settings):
     """The worker reads the database's URL from VERILAYS_MONGODB and checks the document with mongo_document_matches.
 
     instance: only when the agent writes to more than one database; instance="crm" reads VERILAYS_MONGODB_CRM instead.
@@ -501,28 +509,10 @@ def _mongodb(tool_name: str | None = None, *, collection: str, instance: str | N
     a field in both fields_to_compare and expected is checked against expected.
     check_now: also check the write right after the tool returns, for the run's note to the LLM.
     """
-    if fields_to_compare is None:
-        fields_to_compare = []
-    # Fail open: a mistake here must not break the tool, only leave it unchecked.
-    try:
-        parse_duration(deadline)
-        parse_duration(duplicate_window)
-        check = MongoCheck(instance=instance, env_var=env_var, db=db, url_env=url_env, collection=collection, lookup_field=lookup_field,
-                           fields_to_compare=fields_to_compare, duplicate_window=duplicate_window, exists=exists, expected=expected)
-    except (TypeError, ValueError) as e:
-        error = e  # `e` is cleared when the except block ends
-        return lambda fn: _leave_unchecked(fn, tool_name, error)
-
-    record = _action(tool_name, system="mongodb", check=dataclasses.asdict(check), deadline=deadline,
-                     from_state=from_state, check_now=check_now)
-
-    return _require_arguments(record, tool_name, check.fields_to_compare.values(), from_state)
 
 
-def _google_calendar(tool_name: str | None = None, *, instance: str | None = None, env_var: str | None = None,
-                     calendar: str | None = None, lookup_field: str | dict | None = None,
-                     fields_to_compare: list[str] | dict, deadline: str = "1m", duplicate_window: str = "5m",
-                     from_state: bool = False, check_now: bool = False) -> Callable:
+@_system_decorator("google_calendar", GoogleCalendarCheck)
+def _google_calendar(tool_name=None, **settings):
     """The worker reads the calendar's id from VERILAYS_GOOGLE_CALENDAR and checks the event in it.
 
     instance: only when the agent books into more than one calendar; instance="support" reads
@@ -540,31 +530,10 @@ def _google_calendar(tool_name: str | None = None, *, instance: str | None = Non
     marks the later one as its duplicate, as when a retry books the same meeting twice.
     check_now: also check the event right after the tool returns, for the run's note to the LLM.
     """
-    # Fail open: a mistake here must not break the tool, only leave it unchecked.
-    try:
-        parse_duration(deadline)
-        parse_duration(duplicate_window)
-        check = GoogleCalendarCheck(instance=instance, env_var=env_var, calendar=calendar, lookup_field=lookup_field,
-                                    fields_to_compare=fields_to_compare, duplicate_window=duplicate_window)
-    except (TypeError, ValueError) as e:
-        error = e  # `e` is cleared when the except block ends
-        return lambda fn: _leave_unchecked(fn, tool_name, error)
-
-    lookup_name = None
-    if check.lookup_field is not None:
-        [lookup_name] = check.lookup_field.values()
-    compared_arguments = tuple(check.fields_to_compare.values())
-    record = _action(tool_name, system="google_calendar", check=dataclasses.asdict(check), deadline=deadline,
-                     from_state=from_state, saved_fields=(lookup_name, compared_arguments), check_now=check_now)
-
-    return _require_arguments(record, tool_name, compared_arguments, from_state)
 
 
-def _stripe(tool_name: str | None = None, *, instance: str | None = None, env_var: str | None = None,
-            account: str | None = None, lookup_field: str | dict,
-            fields_to_compare: list[str] | dict, expected_status: str = "succeeded",
-            deadline: str = "1m", duplicate_window: str = "5m", from_state: bool = False,
-            check_now: bool = False) -> Callable:
+@_system_decorator("stripe", StripeCheck)
+def _stripe(tool_name=None, **settings):
     """The worker reads a restricted read-only Stripe key from VERILAYS_STRIPE and checks the PaymentIntent.
 
     instance: only when the agent charges more than one Stripe account; instance="eu" reads
@@ -586,28 +555,10 @@ def _stripe(tool_name: str | None = None, *, instance: str | None = None, env_va
     marks the later one as its duplicate, as when a retry charges the customer twice.
     check_now: also check the payment right after the tool returns, for the run's note to the LLM.
     """
-    # Fail open: a mistake here must not break the tool, only leave it unchecked.
-    try:
-        parse_duration(deadline)
-        parse_duration(duplicate_window)
-        check = StripeCheck(instance=instance, env_var=env_var, account=account, lookup_field=lookup_field,
-                            fields_to_compare=fields_to_compare, expected_status=expected_status,
-                            duplicate_window=duplicate_window)
-    except (TypeError, ValueError) as e:
-        error = e  # `e` is cleared when the except block ends
-        return lambda fn: _leave_unchecked(fn, tool_name, error)
-
-    record = _action(tool_name, system="stripe", check=dataclasses.asdict(check), deadline=deadline,
-                     from_state=from_state, check_now=check_now)
-
-    return _require_arguments(record, tool_name, check.fields_to_compare.values(), from_state)
 
 
-def _calcom(tool_name: str | None = None, *, instance: str | None = None, env_var: str | None = None,
-            lookup_field: str | dict,
-            fields_to_compare: list[str] | dict, expected_status: str = "accepted",
-            deadline: str = "1m", duplicate_window: str = "5m", from_state: bool = False,
-            check_now: bool = False) -> Callable:
+@_system_decorator("calcom", CalcomCheck)
+def _calcom(tool_name=None, **settings):
     """The worker reads a Cal.com API key from VERILAYS_CALCOM and checks the booking.
 
     instance: only when the agent books on more than one Cal.com account; instance="sales" reads
@@ -625,27 +576,10 @@ def _calcom(tool_name: str | None = None, *, instance: str | None = None, env_va
     marks the later one as its duplicate, as when a retry books the same slot twice.
     check_now: also check the booking right after the tool returns, for the run's note to the LLM.
     """
-    # Fail open: a mistake here must not break the tool, only leave it unchecked.
-    try:
-        parse_duration(deadline)
-        parse_duration(duplicate_window)
-        check = CalcomCheck(instance=instance, env_var=env_var, lookup_field=lookup_field, fields_to_compare=fields_to_compare,
-                            expected_status=expected_status, duplicate_window=duplicate_window)
-    except (TypeError, ValueError) as e:
-        error = e  # `e` is cleared when the except block ends
-        return lambda fn: _leave_unchecked(fn, tool_name, error)
-
-    record = _action(tool_name, system="calcom", check=dataclasses.asdict(check), deadline=deadline,
-                     from_state=from_state, check_now=check_now)
-
-    return _require_arguments(record, tool_name, check.fields_to_compare.values(), from_state)
 
 
-def _mews(tool_name: str | None = None, *, instance: str | None = None, env_var: str | None = None,
-          hotel: str | None = None, lookup_field: str | dict,
-          fields_to_compare: list[str] | dict, expected_state: str = "Confirmed",
-          deadline: str = "1m", duplicate_window: str = "5m", from_state: bool = False,
-          check_now: bool = False) -> Callable:
+@_system_decorator("mews", MewsCheck)
+def _mews(tool_name=None, **settings):
     """The worker reads the reservation back from Mews with VERILAYS_MEWS_CLIENT_TOKEN and the
     hotel's access token in VERILAYS_MEWS, and checks it.
 
@@ -666,21 +600,6 @@ def _mews(tool_name: str | None = None, *, instance: str | None = None, env_var:
     marks the later one as its duplicate, as when a retry books the same nights twice.
     check_now: also check the reservation right after the tool returns, for the run's note to the LLM.
     """
-    # Fail open: a mistake here must not break the tool, only leave it unchecked.
-    try:
-        parse_duration(deadline)
-        parse_duration(duplicate_window)
-        check = MewsCheck(instance=instance, env_var=env_var, hotel=hotel, lookup_field=lookup_field,
-                          fields_to_compare=fields_to_compare, expected_state=expected_state,
-                          duplicate_window=duplicate_window)
-    except (TypeError, ValueError) as e:
-        error = e  # `e` is cleared when the except block ends
-        return lambda fn: _leave_unchecked(fn, tool_name, error)
-
-    record = _action(tool_name, system="mews", check=dataclasses.asdict(check), deadline=deadline,
-                     from_state=from_state, check_now=check_now)
-
-    return _require_arguments(record, tool_name, check.fields_to_compare.values(), from_state)
 
 
 def _require_arguments(record, tool_name, compared_arguments, from_state=False):
