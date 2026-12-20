@@ -312,20 +312,20 @@ def _arguments(name, bound, from_state):
     return None
 
 def _action(tool_name: str | None = None, *, system: str, verify: Callable | None = None, check: dict | None = None,
-           deadline: str = "1m", from_state: bool = False,
-           saved_fields: tuple[str, tuple[str, ...]] | None = None, check_now: bool = False) -> Callable:
+            saved_fields: tuple[str, tuple[str, ...]] | None = None, **settings) -> Callable:
     """With check (saved in the row), the worker needs no app code; without it, verify is required.
 
-    tool_name: the function's name when left out; pass it when the agent knows the tool by another name.
-
-    deadline: how long the worker keeps looking for the write before the action is missing.
-
-    from_state: read the checked fields from the first argument (a LangGraph node's state).
+    settings are Call's: tool_name, deadline, from_state, check_now. See Call.
     saved_fields: the lookup name and the argument names to keep for a finder-based check.
-    check_now: also check the write right after the tool returns, for the run's note to the LLM (see _check_now).
-    The tool's return value doesn't change.
     """
-    deadline = parse_duration(deadline)
+    return _wrap(Call(tool_name=tool_name, **settings), system=system, verify=verify, check=check,
+                 saved_fields=saved_fields)
+
+
+def _wrap(call: "Call", *, system: str, verify: Callable | None, check: dict | None,
+          saved_fields: tuple[str, tuple[str, ...]] | None) -> Callable:
+    tool_name, from_state, check_now = call.tool_name, call.from_state, call.check_now
+    deadline = parse_duration(call.deadline)
     if check is None:
         if not callable(verify):
             raise TypeError(f"verify must be a function, got {verify!r}")
@@ -396,7 +396,14 @@ def _leave_unchecked(fn, tool_name, error):
 
 @dataclasses.dataclass(kw_only=True)
 class Call:
-    """The settings every system decorator shares, whatever it checks. A new one is added here, and to _action."""
+    """The settings every decorator shares, whatever it checks. A new one is added here, and used in _wrap.
+
+    tool_name: the function's name when left out; pass it when the agent knows the tool by another name.
+    deadline: how long the worker keeps looking for the write before the action is missing.
+    from_state: read the checked fields from the first argument (a LangGraph node's state).
+    check_now: also check the write right after the tool returns, for the run's note to the LLM (see _check_now).
+    The tool's return value doesn't change.
+    """
     tool_name: str | None = None
     deadline: str = "1m"
     from_state: bool = False
@@ -428,8 +435,8 @@ def _system_decorator(system, check_class):
             if check.lookup_field is not None:
                 [lookup_name] = check.lookup_field.values()
             compared_arguments = tuple(check.fields_to_compare.values())
-            record = _action(**dataclasses.asdict(call), system=system, check=dataclasses.asdict(check),
-                             saved_fields=(lookup_name, compared_arguments))
+            record = _wrap(call, system=system, verify=None, check=dataclasses.asdict(check),
+                           saved_fields=(lookup_name, compared_arguments))
             return _require_arguments(record, tool_name, compared_arguments, call.from_state)
 
         decorator.__name__, decorator.__doc__ = doc_fn.__name__, doc_fn.__doc__
@@ -617,22 +624,21 @@ def _require_arguments(record, tool_name, compared_arguments, from_state=False):
 
 def _custom(tool_name: str | None = None, *, find: Callable | None = None,
             lookup_field: str | dict | None = None, fields_to_compare: list[str] | dict | None = None,
-            verify: Callable | None = None, system: str = "custom", deadline: str = "1m",
-            check_now: bool = False) -> Callable:
+            verify: Callable | None = None, system: str = "custom", **call_settings) -> Callable:
     """Look up a dict by key in the app and compare fields with the tool's arguments.
 
     lookup_field takes its value from the result first, then the arguments. Use
     fields_to_compare={"record_field": "argument"} when the names differ.
     Load the module with --app so the worker can call find or verify.
-    check_now: also run the check right after the tool returns, for the run's note to the LLM.
+    call_settings are Call's: deadline, check_now, from_state.
     """
     if find is None and lookup_field is None and fields_to_compare is None:
-        return _action(tool_name, system=system, verify=verify, deadline=deadline, check_now=check_now)
+        return _action(tool_name, system=system, verify=verify, **call_settings)
 
     try:
         if verify is not None or not callable(find):
             raise TypeError("pass a callable find or a verify function")
-        parse_duration(deadline)
+        call = Call(tool_name=tool_name, **call_settings)
         if not isinstance(lookup_field, (str, dict)):
             raise TypeError("lookup_field must be a str or dict")
         if fields_to_compare is not None and not isinstance(fields_to_compare, (list, dict)):
@@ -650,9 +656,9 @@ def _custom(tool_name: str | None = None, *, find: Callable | None = None,
 
     [lookup_name] = lookup.values()
     compared_arguments = tuple(compare.values())
-    record = _action(tool_name, system=system, verify=check_with_finder(find, lookup_name, compare),
-                     deadline=deadline, saved_fields=(lookup_name, compared_arguments), check_now=check_now)
-    return _require_arguments(record, tool_name, compared_arguments)
+    record = _wrap(call, system=system, verify=check_with_finder(find, lookup_name, compare), check=None,
+                   saved_fields=(lookup_name, compared_arguments))
+    return _require_arguments(record, tool_name, compared_arguments, call.from_state)
 
 
 class _Action:
