@@ -37,6 +37,10 @@ _dsn = None
 # the fallback below only ever looks at registrations sharing the one name.
 registry = {}
 
+# Every decorated tool, in the order the decorators ran: {"name", "system", "check"}, with check
+# None for a verify= tool. `verilays check-config` reads it to confirm each check's columns exist.
+tools = []
+
 
 def _registry_arguments(arguments):
     return tuple(sorted(arguments)) if arguments is not None else None
@@ -334,6 +338,7 @@ def _wrap(call: "Call", *, system: str, verify: Callable | None, check: dict | N
     def decorate(fn):
         name = tool_name or fn.__name__
         sig = inspect.signature(fn)
+        tools.append({"name": name, "system": system, "check": check})
         if verify is not None:
             arguments = _registry_arguments(None if from_state else tuple(sig.parameters))
             by_arguments = registry.setdefault(name, {})

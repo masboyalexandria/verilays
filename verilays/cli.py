@@ -1,3 +1,4 @@
+import difflib
 import importlib
 import logging
 import os
@@ -13,6 +14,7 @@ import verilays
 from verilays.mcp import serve
 from verilays.store import plain_postgres_url
 from verilays.report import report as build_report
+from verilays.systems.postgres import Postgres
 from verilays.worker import retry_check_errors, run_every, run_once
 
 
@@ -44,6 +46,14 @@ env_file_option = click.option(
     help="Settings file. A variable already set in the environment wins over it.")
 
 
+def _import_app(app):
+    sys.path.insert(0, os.getcwd())
+    try:
+        importlib.import_module(app)
+    except ImportError as e:
+        raise click.ClickException(f"can't import --app {app}: {e}")
+
+
 @main.command()
 @env_file_option
 @click.option("--app", help="Module with custom find= or verify= tools, e.g. myapp.tools. Not needed for"
@@ -58,11 +68,7 @@ def worker(app, once, every):
         raise click.UsageError("pass --once or --every N")
     verilays._worker_running = True  # this command is the worker; an init(worker_every=...) in --app starts none
     if app:
-        sys.path.insert(0, os.getcwd())
-        try:
-            importlib.import_module(app)
-        except ImportError as e:
-            raise click.ClickException(f"can't import --app {app}: {e}")
+        _import_app(app)
     if verilays._dsn is None:
         if "VERILAYS_DSN" not in os.environ:
             raise click.ClickException("no DSN: set VERILAYS_DSN, or have --app call verilays.init(dsn)")
@@ -78,6 +84,61 @@ def worker(app, once, every):
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda signum, frame: stop.set())
     run_every(every, stop)
+
+
+@main.command("check-config")
+@env_file_option
+@click.option("--app", required=True, help="Module with the decorated tools, e.g. myapp.tools.")
+def check_config(app):
+    """Confirm that every table and column the decorators name exists. Run it in CI after the migrations.
+
+    It reads the same variables as the worker (VERILAYS_POSTGRES, ..._<INSTANCE>, env_var=), pointed at the CI
+    database. Exits 1 when a tool can't be checked.
+    """
+    verilays._worker_running = True  # an init(worker_every=...) in --app must not start a worker here
+    _import_app(app)
+    systems = {"postgres": Postgres()}
+    connections = {}  # one per database URL, shared by every tool that points at it
+    failed = False
+    for tool in verilays.tools:
+        name, system_name = tool["name"], tool["system"]
+        system = systems.get(system_name)
+        if tool["check"] is None:
+            mark, detail = "-", "skipped: custom verify= check"
+        elif system is None:
+            mark, detail = "-", "skipped: check-config checks Postgres tools"
+        else:
+            try:
+                mark, detail = _check_columns(system, tool["check"], connections)
+            except Exception as e:  # a variable not set, a refused login, a missing table
+                first_line = str(e).splitlines()[0]
+                mark, detail = "✗", first_line
+        failed = failed or mark == "✗"
+        click.echo(f"{mark} {name}  {system_name}  {detail}")
+    for client in connections.values():
+        client.close()
+    if failed:
+        sys.exit(1)
+
+
+def _check_columns(system, saved, connections):
+    """("✓", "table(columns)") when the table has every column the check reads, else ("✗", what's missing)."""
+    check = system.check_class.from_saved(saved)
+    env, url = check.read_env(system.env_prefix)
+    if url not in connections:
+        connections[url] = system.connect(url, env)
+    have = system.columns(connections[url], check.table)
+    want = list(dict.fromkeys([*check.lookup_field, *check.fields_to_compare, *(check.expected or {})]))
+    problems = []
+    for column in want:
+        if column in have:
+            continue
+        closest = difflib.get_close_matches(column, have, n=1)
+        hint = f' (did you mean "{closest[0]}"?)' if closest else ""
+        problems.append(f'{check.table} has no column "{column}"{hint}')
+    if problems:
+        return "✗", "; ".join(problems)
+    return "✓", f"{check.table}({', '.join(want)})"
 
 
 @main.command()
