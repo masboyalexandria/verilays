@@ -1993,7 +1993,6 @@ wheels = [
 
 [[package]]
 name = "verilays"
-version = "0.5.0"
 source = { editable = "." }
 dependencies = [
     { name = "click" },
@@ -2052,7 +2051,7 @@ requires-dist = [
     { name = "pyyaml", specifier = ">=6" },
     { name = "stripe", specifier = ">=11" },
 ]
-provides-extras = ["langfuse", "otel", "mcp", "langgraph", "excel"]
+provides-extras = ["excel", "langfuse", "langgraph", "mcp", "otel"]
 
 [package.metadata.requires-dev]
 dev = [

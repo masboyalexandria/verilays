@@ -1,0 +1,14 @@
+name: Auto Label
+on:
+  # _target so PRs from forks can be labeled too. Safe here: the job never checks out or runs the PR's code.
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+permissions:
+  contents: read
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: release-drafter/release-drafter/autolabeler@v8
