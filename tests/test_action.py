@@ -1,11 +1,13 @@
 import asyncio
 import dataclasses
 import datetime
+import inspect
 
 import pytest
 
 import verilays
 from tests.conftest import DSN
+from verilays.systems.postgres import PostgresCheck
 
 
 def never_checked(params, result, ctx):
@@ -154,10 +156,8 @@ def test_action_postgres_saves_its_check_in_the_row_and_needs_no_verify(db):
 
     row = db.execute("SELECT * FROM verilays_actions").fetchone()
     assert row["system"] == "postgres"
-    assert row["check"] == {"instance": "bookings", "env_var": None, "db": "bookings", "url_env": None, "table": "bookings", "lookup_field": {"id": "id"},
-                            "fields_to_compare": {"room": "room", "start_time": "start_time"},
-                            "duplicate_window": "5m",
-                            "exists": True, "expected": None}
+    assert row["check"] == dataclasses.asdict(PostgresCheck(db="bookings", table="bookings", lookup_field="id",
+                                                         fields_to_compare=["room", "start_time"]))
     assert verilays.registry == {}
 
 
@@ -458,3 +458,17 @@ def test_registry_lookup_with_trimmed_params_and_ambiguity(monkeypatch):
     # Now {"to": ...} fits both registrations, so the row can't say which one it was.
     assert verilays._registry_entry("send_email", {"to": "a@example.com"}) is None
     assert verilays._registry_entry("send_email", {"to": "a@example.com", "private": 1})["verify"] is first_check
+
+
+def test_every_system_decorator_takes_the_call_settings_and_fails_open_on_a_bad_one(db, caplog):
+    call_settings = {f.name for f in dataclasses.fields(verilays.Call)} - {"tool_name"}
+    for name in ("postgres", "mysql", "mongodb", "google_calendar", "stripe", "calcom", "mews"):
+        decorator = getattr(verilays.action, name)
+        assert call_settings <= set(inspect.signature(decorator).parameters), name
+
+    @verilays.action.postgres(db="shop", table="orders", lookup_field="id", deadline="5 min")
+    def cancel_order(id):
+        return "cancelled"
+
+    assert cancel_order(1) == "cancelled"
+    assert "cancel_order runs but is not checked: deadline must look like" in caplog.text

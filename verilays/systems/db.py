@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from verilays.systems.base import SystemCheck
 
@@ -11,6 +11,7 @@ class DBCheck(SystemCheck):
     db and url_env are the old names of instance and env_var. Both names are saved with the same value,
     so a worker from before instance/env_var still reads the row.
     """
+    fields_to_compare: list | dict = field(default_factory=list)
     db: str | None = None
     url_env: str | None = None
     exists: bool = True
