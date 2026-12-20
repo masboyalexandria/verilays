@@ -48,6 +48,17 @@ def test_worker_imports_the_app_and_verifies_its_rows(db, app_dir, caplog):
     assert "→ verified" in caplog.text  # INFO is on without the test setting it
 
 
+def test_worker_imports_every_app_given_and_verifies_their_rows(db, app_dir):
+    (app_dir / "cli_app_first.py").write_text(APP)
+    (app_dir / "cli_app_second.py").write_text(APP.replace("ping", "ping_again"))
+
+    result = worker("cli_app_first", "--app", "cli_app_second", "--once")
+
+    assert result.exit_code == 0, result.output
+    rows = db.execute("SELECT action_type, status FROM verilays_actions ORDER BY action_type").fetchall()
+    assert [(row["action_type"], row["status"]) for row in rows] == [("ping", "verified"), ("ping_again", "verified")]
+
+
 def test_unknown_app_fails_with_a_clear_message(db, app_dir):
     result = worker("no_such_app", "--once")
 
