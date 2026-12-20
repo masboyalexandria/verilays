@@ -12,7 +12,9 @@ COPY pyproject.toml uv.lock README.md ./
 COPY verilays ./verilays
 COPY examples ./examples
 COPY skills ./skills
-RUN uv sync --frozen --no-dev --all-extras
+# The image has no .git to read the version from: the release passes its tag; a local build is 0.0.0.
+ARG VERSION=0.0.0
+RUN UV_DYNAMIC_VERSIONING_BYPASS=$VERSION uv sync --frozen --no-dev --all-extras
 ENV PATH="/app/.venv/bin:$PATH"
 
 CMD ["verilays", "worker", "--every", "10"]

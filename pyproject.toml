@@ -1,6 +1,7 @@
 [project]
 name = "verilays"
-version = "0.5.0"
+# From the git tag: release v0.6.0 builds 0.6.0. See [tool.hatch.version].
+dynamic = ["version"]
 description = "Catch agent actions that report success but didn't happen"
 readme = "README.md"
 license = "Apache-2.0"
@@ -43,8 +44,16 @@ dev = [
 ]
 
 [build-system]
-requires = ["hatchling>=1.27"]  # 1.27+ reads `license = "Apache-2.0"`
+requires = ["hatchling>=1.27", "uv-dynamic-versioning>=0.14,<0.15"]  # hatchling 1.27+ reads `license = "Apache-2.0"`
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+source = "uv-dynamic-versioning"
+
+[tool.uv-dynamic-versioning]
+# Without .git (a source tarball), the version is 0.0.0 instead of a failed build.
+# The Docker image sets UV_DYNAMIC_VERSIONING_BYPASS to the release tag instead.
+fallback-version = "0.0.0"
 
 [tool.hatch.build.targets.wheel.force-include]
 # `verilays skill` copies this out of the installed package.
@@ -54,5 +63,5 @@ build-backend = "hatchling.build"
 testpaths = ["tests"]
 
 [tool.uv]
-# Rebuild an install from this folder (uvx --from file://…) when the code changes, not only pyproject.toml.
-cache-keys = [{ file = "pyproject.toml" }, { file = "verilays/**/*.py" }]
+# Rebuild an install from this folder (uvx --from file://…) when the code or the git tag changes, not only pyproject.toml.
+cache-keys = [{ file = "pyproject.toml" }, { file = "verilays/**/*.py" }, { git = { commit = true, tags = true } }]

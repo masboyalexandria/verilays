@@ -1,0 +1,33 @@
+# Keeps the next release as a draft: every PR merged into main is added to it.
+# Publishing the draft creates its tag, and publish.yml builds that version.
+name-template: 'v$RESOLVED_VERSION'
+tag-template: 'v$RESOLVED_VERSION'
+# The highest bump among the merged PRs wins: one feature makes 0.5.0 → 0.6.0; only fixes, 0.5.0 → 0.5.1.
+categories:
+  - type: 'version-resolver'
+    semver-increment: 'major'
+    when:
+      label: 'major'
+  - type: 'version-resolver'
+    semver-increment: 'minor'
+    when:
+      label: 'feature'
+  - type: 'version-resolver'
+    semver-increment: 'patch'
+change-template: '* $CHANGE_TITLE by $CHANGE_AUTHORS in $CHANGE_REFERENCE'
+template: |
+  ## Highlights
+  <!-- Write these before publishing. -->
+
+  ## What's Changed
+  $CHANGES
+
+  **Full Changelog**: https://github.com/$OWNER/$REPOSITORY/compare/$PREVIOUS_TAG...v$RESOLVED_VERSION
+# Labels each PR from its branch name (autolabel.yml), so nobody has to remember to.
+autolabeler:
+  - label: 'feature'
+    branch: ['/^feat\//']
+  - label: 'fix'
+    branch: ['/^fix\//']
+  - label: 'chore'
+    branch: ['/^(chore|refactor|docs|test)\//']
