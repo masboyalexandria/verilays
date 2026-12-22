@@ -21,12 +21,17 @@ class MongoCheck(DBCheck):
     collection: str
 
 
+# A field that was never written, kept apart from one written as null:
+# only the second matches an argument of None.
+_MISSING = object()
+
+
 def _field(document, name):
-    """document["address"]["city"] for "address.city"; None when any step is missing."""
+    """document["address"]["city"] for "address.city"; _MISSING when any step is absent."""
     value = document
     for part in name.split("."):
         if not isinstance(value, dict) or part not in value:
-            return None
+            return _MISSING
         value = value[part]
     return value
 
@@ -115,8 +120,8 @@ def mongo_document_matches(find: Callable, lookup_field: str | dict, fields_to_c
         diff = {}
         for field, value in want.items():
             got = _field(document, field)
-            if not _same(value, got):
-                diff[field] = {"expected": value, "got": _plain(got)}
+            if got is _MISSING or not _same(value, got):
+                diff[field] = {"expected": value, "got": "<missing>" if got is _MISSING else _plain(got)}
 
         if diff:
             return CheckResult.mismatch(key=key, diff=diff)
