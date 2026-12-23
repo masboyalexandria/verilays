@@ -212,6 +212,21 @@ def test_a_bool_is_not_an_int():
     assert res.evidence["diff"] == {"amount": {"expected": True, "got": 1}}
 
 
+def test_a_missing_field_is_not_a_field_set_to_none():
+    # MongoDB keeps "never written" and "written as null" apart; only the second
+    # matches an argument of None.
+    missing = check([DOCUMENT], fields_to_compare=["note"])({"note": None}, RESULT, None)
+    explicit = check([{**DOCUMENT, "note": None}], fields_to_compare=["note"])({"note": None}, RESULT, None)
+    nested = check([{**DOCUMENT, "address": {}}], fields_to_compare=["address.city"])(
+        {"address.city": None}, RESULT, None)
+
+    assert missing.status == "mismatch"
+    assert missing.evidence["diff"] == {"note": {"expected": None, "got": "<missing>"}}
+    assert explicit.status == "verified"
+    assert nested.status == "mismatch"
+    assert nested.evidence["diff"] == {"address.city": {"expected": None, "got": "<missing>"}}
+
+
 def test_action_mongodb_saves_its_check_in_the_row_and_needs_no_verify(db):
     @verilays.action.mongodb("create_order", db="shop", collection="orders",
                              lookup_field={"_id": "order_id"}, fields_to_compare=["customer", "amount"])
