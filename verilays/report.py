@@ -1,7 +1,8 @@
 import datetime
 
-import psycopg
 from psycopg.rows import dict_row
+
+from verilays.store import connect as store_connect
 
 # Column order of the count table; a status not listed here goes at the end.
 # verified_late gets its own column next to verified: the write checked out, just after
@@ -13,7 +14,7 @@ NEEDS_ATTENTION = ["mismatch", "missing", "failed", "expired", "check_error", "a
 
 def report(dsn):
     """A count table per tool and status, then every action that needs attention with a one-line reason."""
-    with psycopg.connect(dsn, row_factory=dict_row) as conn:
+    with store_connect(dsn, row_factory=dict_row) as conn:
         counts = conn.execute(
             "SELECT action_type, status, count(*) AS n FROM verilays_actions GROUP BY 1, 2"
         ).fetchall()

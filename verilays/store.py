@@ -79,9 +79,20 @@ def _json_default(value):
 _jsonb = partial(Jsonb, dumps=partial(json.dumps, default=_json_default))
 
 
+def connect(dsn, **kwargs):
+    """A connection to the action store.
+
+    client_encoding is always utf8: on a SQL_ASCII store psycopg otherwise returns text
+    as bytes, and the worker then reports `unknown system b'postgres'` for a row it
+    wrote itself. A client_encoding in the DSN is overridden for the same reason.
+    """
+    kwargs["client_encoding"] = "utf8"
+    return psycopg.connect(dsn, **kwargs)
+
+
 def create_table(dsn):
     try:
-        with psycopg.connect(dsn) as conn:
+        with connect(dsn) as conn:
             conn.execute(CREATE_TABLE)
             conn.execute(CREATE_INDEX)
             conn.execute(ADD_CHECKER_VERSION)
@@ -94,7 +105,7 @@ def insert_action(dsn, action_type, system, params, result, deadline=datetime.ti
                   status="pending", error=None, check=None, run_id=None, span_id=None):
     """Insert one action and return its row, as the worker reads it."""
     # shortcut: one connection per call; add a pool if tool-call latency shows it.
-    with psycopg.connect(dsn, connect_timeout=5, row_factory=dict_row) as conn:
+    with connect(dsn, connect_timeout=5, row_factory=dict_row) as conn:
         return conn.execute(
             """INSERT INTO verilays_actions
                (action_type, system, params, result, status, next_check_at, deadline_at, error, "check", run_id, span_id)
