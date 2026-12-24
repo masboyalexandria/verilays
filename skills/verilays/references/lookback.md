@@ -12,7 +12,7 @@ Before anything runs, show this line, word for word:
 
 The actions must come from a log of what the agent **said**: the tool it called, when, with which arguments, and what the tool answered. Look for them in this order:
 
-- **A voice or tracing platform.** Check which of these variable names are set, in the environment or in `.env`, without printing their values: `RETELL_API_KEY`, `VAPI_API_KEY`, `LANGFUSE_PUBLIC_KEY` with `LANGFUSE_SECRET_KEY`. Found one: use `--from retell`, `--from vapi` or `--from langfuse`. It pulls the last 7 days.
+- **A voice or tracing platform.** Check which of these variable names are set, in the environment or in `.env`, without printing their values: `RETELL_API_KEY`, `VAPI_API_KEY`, `LANGFUSE_PUBLIC_KEY` with `LANGFUSE_SECRET_KEY`. Found one: use `--from retell`, `--from vapi` or `--from langfuse`. It pulls the last 7 days. A self-hosted or regional platform address goes in `RETELL_BASE_URL`, `VAPI_BASE_URL` or `LANGFUSE_BASE_URL` (`LANGFUSE_HOST` also works for the pull; the worker reads only `LANGFUSE_BASE_URL`).
 - **An exported file** in the folder: a Retell, Vapi or Langfuse JSON export, or a CSV or Excel sheet with one row per tool call. Use `--actions <file>`.
 - **The agent's own log.** Read the agent's code to find where it records its tool calls: a messages or tool-call table, or log files. Write the last 7 days of it as an actions CSV, `verilays-actions.csv`, one row per tool call:
 
