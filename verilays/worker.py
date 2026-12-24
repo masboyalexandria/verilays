@@ -4,7 +4,6 @@ import logging
 import os
 import uuid
 
-import psycopg
 from psycopg.rows import dict_row
 
 import verilays
@@ -20,7 +19,7 @@ from verilays.systems.mongodb import MongoCheck
 from verilays.systems.mysql import MySQLCheck
 from verilays.systems.postgres import PostgresCheck
 from verilays.systems.stripe import StripeCheck
-from verilays.store import _jsonb
+from verilays.store import _jsonb, connect as store_connect
 
 log = logging.getLogger("verilays")
 
@@ -107,7 +106,7 @@ def run_once(now=None):
     platforms = _open_platforms()
     exporter = otel.open_exporter()
     try:
-        with psycopg.connect(verilays._dsn, row_factory=dict_row) as conn:
+        with store_connect(verilays._dsn, row_factory=dict_row) as conn:
             if now is None:
                 # deadline_at was set by the database's clock, so compare with that clock too:
                 # a worker whose clock runs ahead would otherwise mark rows missing too early.
@@ -388,7 +387,7 @@ def retry_check_errors():
     """Move check_error rows back to pending. Called when the worker starts: its config may be fixed now.
     notified is cleared so the verdict the new check reaches is sent too, not only the check_error.
     """
-    with psycopg.connect(verilays._dsn) as conn:
+    with store_connect(verilays._dsn) as conn:
         count = conn.execute(
             "UPDATE verilays_actions SET status = 'pending', error = NULL, notified = false, updated_at = now()"
             " WHERE status = 'check_error'"

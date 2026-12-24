@@ -1,10 +1,10 @@
 from datetime import datetime, timezone
 
-import psycopg
 from psycopg.rows import dict_row
 
 from verilays import parse_duration
 from verilays.report import NEEDS_ATTENTION, attention_line
+from verilays.store import connect as store_connect
 
 LIMIT = 50
 MAX_LIMIT = 500
@@ -86,7 +86,7 @@ SUMMARY_DESCRIPTION = (
 
 def connect_read_only(dsn):
     # Postgres refuses writes on this connection even if the DSN's user is allowed to write.
-    return psycopg.connect(dsn, row_factory=dict_row, options="-c default_transaction_read_only=on")
+    return store_connect(dsn, row_factory=dict_row, options="-c default_transaction_read_only=on")
 
 
 def list_actions(dsn, status=None, tool=None, run_id=None, since=None, include_pending=False, limit=LIMIT):
