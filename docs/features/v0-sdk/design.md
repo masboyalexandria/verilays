@@ -1,6 +1,6 @@
 # Verilays v0 — design
 
-Agreed 2026-11-19 in a grilling session. No code before this doc; this doc is the spec for v0.
+Agreed 2026-11-19 in a grilling session. No code before this doc; this doc was the spec for v0, and is kept in step with the shipped behaviour where the two parted ways.
 
 ## Problem
 
@@ -17,36 +17,28 @@ The developer supplies the check (usually a recipe, sometimes a function). Veril
 1. `@verilays.action(...)` wraps the tool. Args are bound with `inspect.signature(...).bind` + `apply_defaults` → params.
 2. The tool runs unchanged: its result is returned as-is, its exception is re-raised as-is.
 3. The wrapper inserts one row (intent + result or error). That is all it does — no reads, no checks.
-4. The worker does every check, starting with `recheck[0]`, then the rest of the schedule, then a final check at the deadline.
+4. The worker does every check: on each pass it rechecks actions that are still `pending`, `verified` ones until their deadline (so an overwrite is caught), and `missing`/`mismatch` ones through the late window below.
 5. `verilays report` prints counts and the rows needing attention.
 
 ## API
 
 ```python
+import os
 import verilays
-from verilays.systems.postgres import pg_row_matches
 
-verilays.init(dsn="postgres://...")          # where Verilays keeps its own table
+verilays.init(os.environ["VERILAYS_DSN"])    # where Verilays keeps its own table
 
-@verilays.action(
-    type="create_booking",
-    system="postgres:bookings",              # label only
-    entity_key=lambda p, r: f"booking:{p['book_id']}",
-    verify=pg_row_matches(
-        connect=get_bookings_conn,           # customer's own connection factory, per action
-        table="bookings",
-        lookup_field="id",                   # find the row where column id = result["id"]
-        fields_to_compare=["start_time"],    # column start_time must = params["start_time"]
-    ),
-    recheck=["0s", "1m", "10m", "1h"],       # default
-    deadline="24h",                          # default
-    duplicate_window="24h",                  # default = deadline
+@verilays.action.postgres(
+    table="bookings",
+    lookup_field="id",                       # find the row where column id = result["id"]
+    fields_to_compare=["start_time"],        # column start_time must = the start_time argument
+    deadline="1m",                           # default: how long to keep looking before `missing`
+    duplicate_window="5m",                   # default: see Duplicates below
 )
 def create_booking(book_id, start_time): ...
 ```
 
-- `verify=` is **required**. A tool worth wrapping is worth checking.
-- Recipe first: v0 ships one recipe, `pg_row_matches`. Custom checks are the fallback: `verify(params, result, ctx) -> CheckResult.verified | mismatch | not_found | ambiguous` (with evidence).
+- A check is **required**. A tool worth wrapping is worth checking: a built-in system decorator (`action.postgres`, `action.mysql`, …) saves the lookup and compared fields on the row, so the worker needs no app code; a custom `verify(params, result, row) -> CheckResult` is the fallback for anything else.
 - Sync and async tools.
 - Durations: `Ns | Nm | Nh`.
 
@@ -56,25 +48,27 @@ verilays worker --app myapp.tools --once
 verilays worker --app myapp.tools --loop 5s
 verilays report
 ```
-`--app` imports the developer's module; the `@action` decorators register themselves by `type`. The worker checks every registered type. A `verify=` row whose type isn't registered ends `check_error`, telling you to start the worker with `--app`; restarting the worker checks it again.
+`--app` imports the developer's module; the `@action` decorators register themselves by tool name. Built-in system checks are saved on the row and need no registration. A `verify=` row whose tool isn't registered is `check_error` (never `expired`): the error tells you to start the worker with `--app`, and restarting the worker moves `check_error` rows back to `pending` and checks them again.
 
 ## Statuses
 
 | status | meaning |
 |---|---|
-| `pending` | not decided yet |
+| `pending` | not decided yet; checked again on each pass |
 | `verified` | read-back matches |
+| `verified_late` | read-back matches, but the write was first seen after the deadline, inside the late window (`late_by_seconds` in the evidence) |
 | `mismatch` | record found, values differ (diff in evidence) |
+| `missing` | `not_found` at the deadline; still rechecked through the late window, and final only when that ends |
 | `ambiguous` | was verified, later changed or disappeared (`changed_after_verify`) |
-| `failed` | the tool raised, **or** we looked through the deadline and the record never appeared |
-| `expired` | deadline passed and we never got a working check (check kept erroring / timing out) |
+| `failed` | the tool raised; the exception was re-raised unchanged. Nothing else is `failed` |
+| `expired` | the check itself kept raising through the late window, so we never found out |
+| `check_error` | the worker is set up wrong (a missing env var, an unregistered `verify=` tool); back to `pending` when the worker restarts |
 
 Rules:
-- A timeout or check error is "unknown", never `failed`.
-- `not_found` stays `pending` until the deadline, then `failed`.
-- Every action runs its full schedule; `verified` keeps being rechecked so overwrites are caught.
-- `verified → mismatch | not_found` ⇒ `ambiguous` (`changed_after_verify`).
-- Otherwise the latest conclusive check wins (`mismatch` at 10m, correct at 1h ⇒ `verified`).
+- A timeout or check error is "unknown", never `failed` and never `missing`: don't blame the agent for the checker.
+- `not_found` stays `pending` until the deadline, then `missing` — not `failed`. (A delete check, `exists=False`, whose record is still there past the deadline is `mismatch`, not `missing`.)
+- `verified` keeps being rechecked until the deadline so overwrites are caught; `verified` followed by any other check result ⇒ `ambiguous` (`changed_after_verify`).
+- Otherwise the latest conclusive check wins (`mismatch`, then correct before the deadline ⇒ `verified`).
 - At the deadline the status freezes, except `missing` and `mismatch`: they keep being checked
   through a late window (as long again after the deadline as the action had before it), and a
   correct write first seen in that window is `verified_late`, with `late_by_seconds` in the
@@ -82,7 +76,7 @@ Rules:
 
 ## Duplicates
 
-Run B is a duplicate of run A when: same `action_type` + `entity_key`, A's `created_at` within B's `duplicate_window`, neither `failed`. Detected by the worker on B's first check. Marked with `duplicate_of = A.action_id`; B's status is unchanged (it did land — it landed twice).
+Run B is a duplicate of run A when: same tool, the same `fields_to_compare` values, A not `failed`, and A's `created_at` within B's `duplicate_window` (default `5m`) before B. Only built-in system checks take part, and only when they compare at least one field. Detected by the worker on B's first check. Marked with `duplicate_of = A.action_id`; B's status is unchanged (it did land — it landed twice).
 
 ## Data model
 
@@ -123,13 +117,13 @@ Workers claim due rows with `FOR UPDATE SKIP LOCKED`, so several can run safely;
 Plain text to stdout:
 
 ```
-type             pending verified mismatch ambiguous failed expired
-create_booking         1       12        1         1      2       0
+                 verified  verified_late  pending  mismatch  missing  failed  expired  check_error  ambiguous
+create_booking         12              0        1         1        1       2        0            0          1
 
 Needs attention:
 a3f… booking:42  mismatch   start_time: expected 10:00, found 11:00
-b71… booking:57  failed     not found after 24h
-c09… booking:42  duplicate  same as a3f… (run 8 minutes earlier)
+b71… booking:57  missing    not found after 0:01:00
+c09… booking:42  duplicate  same as a3f… (run 3 minutes earlier)
 d22… booking:13  ambiguous  changed after verified: start_time 10:00 → 12:00
 ```
 
@@ -140,10 +134,10 @@ pytest + Postgres via docker compose, one-command demo on a `bookings` table. De
 | scenario | injected | expected |
 |---|---|---|
 | happy path | row written | verified |
-| silent no-op | success, nothing written | pending → failed at deadline |
+| silent no-op | success, nothing written | pending → missing at deadline, final after the late window |
 | wrong values | different start_time | mismatch + diff evidence |
 | late write | row appears 30s later | pending → verified on recheck |
-| duplicate | two runs, same book_id | both verified, second has `duplicate_of` |
+| duplicate | two runs, same compared values inside `duplicate_window` | both verified, second has `duplicate_of` |
 | overwritten | correct, then changed | verified → ambiguous (changed_after_verify) |
 | tool raises | exception | failed, exception re-raised unchanged |
 | store down | action store unavailable | tool still works, warning logged |
