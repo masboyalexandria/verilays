@@ -126,6 +126,18 @@ uv run verilays lookback --from retell --records calendar.ics --setup setup.yaml
 
 The keys are only read from these variables, and never printed.
 
+Each platform's address can be changed, for a self-hosted or regional instance:
+
+| Variable | Default |
+|---|---|
+| `RETELL_BASE_URL` | `https://api.retellai.com` |
+| `VAPI_BASE_URL` | `https://api.vapi.ai` |
+| `LANGFUSE_BASE_URL` | `https://cloud.langfuse.com` |
+
+For Langfuse, `LANGFUSE_HOST` is accepted as an older name for the same thing in the
+lookback pull (`LANGFUSE_BASE_URL` wins when both are set). The worker's verdict
+scores and spans read only `LANGFUSE_BASE_URL`, so set that one if you run both.
+
 The report is the one from step 2, with a first line that says what was pulled:
 `Pulled from Retell, 2026-12-07T10:00:00Z to 2026-12-14T10:00:00Z: checked all 8 calls.`
 
